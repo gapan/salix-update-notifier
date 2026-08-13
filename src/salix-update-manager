@@ -7,10 +7,28 @@ from gi.repository import Gtk, GLib
 from enum import Enum
 import subprocess
 import threading
+import warnings
 import argparse
 import logging
 import pexpect
+import pwd
 import os
+
+# GtkStatusIcon has been deprecated since GTK 3.14, but it is still the only
+# tray API that works in every context we run in: unlike libappindicator it
+# needs no session bus, and pkexec does not pass DBUS_SESSION_BUS_ADDRESS
+# through to the root instance. salix-update-notifier-tray-icon.c uses the
+# same deprecated API, it just does not warn about it.
+warnings.filterwarnings("ignore", category=DeprecationWarning,
+                        message=r".*Gtk\.StatusIcon.*")
+
+# libnotify is optional: a notification is a nicety, a missing typelib must
+# never stop updates from running.
+try:
+    gi.require_version('Notify', '0.7')
+    from gi.repository import Notify
+except (ImportError, ValueError):
+    Notify = None
 
 # Internationalization
 import locale
@@ -25,6 +43,15 @@ SLAPT_GET_BIN = "/usr/sbin/slapt-get"
 FLATPAK_BIN = "/usr/bin/flatpak"
 SLAPT_GET_ICON = "package"
 FLATPAK_ICON = "flatpak"
+# Same icon name the C tray icon uses, so the run looks continuous.
+TRAY_ICON = "updates-notifier"
+DONE_ICON = "gtk-ok"
+ERROR_ICON = "dialog-error"
+
+CONFIG_FILE_GLOBAL = "/etc/salix-update-notifier.conf"
+# How long a finished run waits in the tray before closing itself, when the
+# configuration does not say otherwise.
+DEFAULT_EXIT_TIMEOUT = 120
 
 if os.geteuid() == 0:
     FLATPAK_INSTALLATION="--system"
@@ -33,6 +60,92 @@ else:
 
 # Create a module-level logger (no output until configured)
 logger = logging.getLogger(__name__)
+
+#
+# configuration
+#
+def _config_file():
+    """
+    Find the configuration file the way salix-update-notifier-loop does: the
+    user's own file wins outright over the global one, it is not merged.
+
+    Under pkexec HOME belongs to root, so the invoking user's home is looked
+    up from PKEXEC_UID instead, otherwise a setting in the user's own config
+    would be silently ignored during system updates.
+    """
+    home = os.path.expanduser("~")
+    pkexec_uid = os.environ.get("PKEXEC_UID")
+    if pkexec_uid is not None:
+        try:
+            home = pwd.getpwuid(int(pkexec_uid)).pw_dir
+        except (KeyError, ValueError) as e:
+            logger.debug("could not resolve PKEXEC_UID %s: %s", pkexec_uid, e)
+    local = os.path.join(home, ".config", "salix-update-notifier")
+    if os.path.isfile(local):
+        return local
+    if os.path.isfile(CONFIG_FILE_GLOBAL):
+        return CONFIG_FILE_GLOBAL
+    return None
+
+def _read_config():
+    """
+    Read the configuration file into a dictionary. As in
+    salix-update-notifier-loop, the first occurrence of a key is the one that
+    counts.
+    """
+    config = {}
+    config_file = _config_file()
+    logger.debug("configuration file: %s", config_file)
+    if config_file is None:
+        return config
+    try:
+        with open(config_file, "r") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                config.setdefault(key.strip(), value.strip())
+    except OSError as e:
+        logger.debug("could not read %s: %s", config_file, e)
+    return config
+
+def _notifications_enabled(config):
+    """
+    True when the configuration asks for notifications, matching the
+    "^notification=true$" grep in salix-update-notifier-loop.
+    """
+    return config.get("notification") == "true"
+
+def _exit_timeout(config):
+    """
+    How many seconds the update manager waits after a successful run before
+    closing itself, from the "exit-timeout" key. The value is a number with an
+    optional s/m/h/d suffix, in the same style as the loop's intervals.
+
+    Returns None when the tray icon and window should stay until the user
+    dismisses them, which is what "never" or a value of 0 asks for.
+    """
+    value = config.get("exit-timeout")
+    if value is None:
+        return DEFAULT_EXIT_TIMEOUT
+    value = value.lower()
+    if value in ("never", "forever"):
+        return None
+    multipliers = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+    multiplier = 1
+    if value and value[-1] in multipliers:
+        multiplier = multipliers[value[-1]]
+        value = value[:-1]
+    try:
+        seconds = int(value) * multiplier
+    except ValueError:
+        logger.debug("unusable exit-timeout %r, falling back to the default",
+                config.get("exit-timeout"))
+        return DEFAULT_EXIT_TIMEOUT
+    if seconds <= 0:
+        return None
+    return seconds
 
 #
 # slapt-get-logic
@@ -250,8 +363,137 @@ class SalixUpdateManager:
         row.add(row_box)
         self.list_box.add(row)
 
+    #
+    # Tray icon. Once the user has agreed to the updates the window gets out
+    # of the way and the run carries on in the tray. Every method here runs on
+    # the main (GTK) thread; worker threads reach them through GLib.idle_add.
+    #
+    def _tray_show(self):
+        if self.tray_icon is not None:
+            return
+        self.tray_icon = Gtk.StatusIcon.new_from_icon_name(TRAY_ICON)
+        self.tray_icon.set_visible(True)
+        self.tray_icon.connect("activate", self.on_tray_activate)
+        self.tray_icon.connect("popup-menu", self.on_tray_popup_menu)
+        self._tray_refresh()
+
+    def _tray_refresh(self):
+        if self.tray_icon is None:
+            return
+        tooltip = self.status_text
+        if self.pct_text:
+            tooltip = tooltip + "\n" + self.pct_text
+        self.tray_icon.set_tooltip_text(tooltip)
+
+    def on_tray_activate(self, status_icon, data=None):
+        # After a clean run there is nothing left to say, so a click simply
+        # clears the icon and the windows away. After a failure the window is
+        # still wanted, since it is carrying the error.
+        if self.updates_complete:
+            self._quit()
+            return
+        self._show_window()
+
+    def _show_window(self):
+        # The user has come back to look, so call off the countdown and let
+        # them close things in their own time.
+        self._cancel_exit_timeout()
+        self.window.show()
+        self.window.present()
+
+    def _cancel_exit_timeout(self):
+        if self.exit_timeout_id is not None:
+            GLib.source_remove(self.exit_timeout_id)
+            self.exit_timeout_id = None
+
+    def _quit(self):
+        self._cancel_exit_timeout()
+        if self.tray_icon is not None:
+            self.tray_icon.set_visible(False)
+            self.tray_icon = None
+        Gtk.main_quit()
+
+    def on_tray_popup_menu(self, status_icon, button, activate_time):
+        menu = Gtk.Menu()
+        item_show = Gtk.MenuItem(label=_("Show window"))
+        # Deliberately not on_tray_activate: this item says what it does, so
+        # it always shows the window, even once the run has completed and a
+        # left click would dismiss everything instead.
+        item_show.connect("activate", lambda widget: self._show_window())
+        menu.append(item_show)
+        item_quit = Gtk.MenuItem(label=_("Quit"))
+        # Quitting mid-update would kill slapt-get or flatpak half way.
+        item_quit.set_sensitive(not self.updates_task_running)
+        item_quit.connect("activate", lambda widget: self._quit())
+        menu.append(item_quit)
+        menu.show_all()
+        menu.popup(None, None, Gtk.StatusIcon.position_menu, status_icon,
+                button, activate_time)
+
+    def _notify(self, summary, body, icon):
+        # Gated on the same "notification=true" key salix-update-notifier-loop
+        # honours, so a user who turned notifications off stays undisturbed.
+        if Notify is None or not self.notifications_enabled:
+            return
+        try:
+            if not Notify.is_initted():
+                Notify.init("salix-update-manager")
+            Notify.Notification.new(summary, body, icon).show()
+        except Exception as e:
+            # A failed notification must never derail a finished update.
+            logger.debug("notification failed: %s", e)
+
+    #
+    # Progress reporting. Both of these run on the main (GTK) thread and keep
+    # the window and the tray tooltip saying the same thing.
+    #
+    def _set_status(self, text):
+        self.status_text = text
+        self.label_upgrade.set_text(text)
+        self._tray_refresh()
+        return False
+
+    def _set_progress(self, fraction):
+        if fraction > 1:
+            fraction = 1
+        self.pct_text = _("%d %% complete") % round(100 * fraction)
+        self.progressbar_pct.set_fraction(fraction)
+        self.label_pct.set_text(self.pct_text)
+        self._tray_refresh()
+        return False
+
+    def _show_error(self, text, fatal=True):
+        # Errors want attention, so unlike the success dialog they pull the
+        # window back up even when it is hidden away in the tray.
+        #
+        # fatal=False is for the flatpak tidying-up steps at the end of a run:
+        # the updates themselves are already applied by then, so the failure
+        # is worth reporting but the run still counts as a success.
+        if fatal:
+            self.updates_failed = True
+            # The run stops here, so take the pulsing progress bar down with
+            # it rather than leaving the window looking busy.
+            self.updates_task_running = False
+        self.label_error.set_text(text)
+        if self.tray_icon is not None and fatal:
+            self.tray_icon.set_from_icon_name(ERROR_ICON)
+        if not self.window.get_visible():
+            self.window.show()
+            self.window.present()
+        self.dialog_error.show()
+        return False
+
     def gtk_main_quit(self, widget, data=None):
         Gtk.main_quit()
+
+    def on_window_delete_event(self, widget, event):
+        # The window's destroy handler is gtk_main_quit, so while updates are
+        # running closing the window only hides it back into the tray instead
+        # of killing the update part way through.
+        if self.updates_task_running:
+            self.window.hide()
+            return True
+        return False
 
     def on_button_OK_clicked(self, widget, data=None):
         self.stack.set_visible_child_name("page1")
@@ -261,9 +503,17 @@ class SalixUpdateManager:
         self.pulse_timeout_id = GLib.timeout_add(100,
                 self.update_progress)
         self.updates_task_running = True
+        # Scoped to this run: a failure while reading the update lists must
+        # not mark an otherwise clean update as failed.
+        self.updates_failed = False
         self.updates_task = threading.Thread(target=self._perform_updates)
         self.updates_task.daemon = True
         self.updates_task.start()
+        # Get out of the way: the run continues in the tray from here.
+        self._tray_show()
+        # Hiding from inside the signal handler upsets GDK's toplevel update
+        # counter (gdk_window_thaw_toplevel_updates), so defer it to an idle.
+        GLib.idle_add(self.window.hide)
 
     def on_button_cancel_clicked(self, widget, data=None):
         Gtk.main_quit()
@@ -308,63 +558,85 @@ class SalixUpdateManager:
         if os.geteuid() == 0:
             GLib.idle_add(self.img_package_type.set_from_icon_name, SLAPT_GET_ICON,
                     Gtk.IconSize.DIALOG)
-            self._perform_updates_download_slapt(steps)
-            current_pct_frac = len_slapt / steps
-            current_pct = round(100 * current_pct_frac)
-            GLib.idle_add(self.progressbar_pct.set_fraction, current_pct_frac)
-            GLib.idle_add(self.label_pct.set_text, _("%d %% complete") % current_pct)
+            if not self._perform_updates_download_slapt(steps):
+                return self._abort_updates()
+            GLib.idle_add(self._set_progress, len_slapt / steps)
             # now install slapt-get packages that have been downloaded
             current_step = len_slapt
-            self._perform_updates_install_slapt(current_step, steps)
-            current_pct_frac = 2*len_slapt / steps
-            current_pct = round(100 * current_pct_frac)
-            GLib.idle_add(self.progressbar_pct.set_fraction, current_pct_frac)
-            GLib.idle_add(self.label_pct.set_text, _("%d %% complete") % current_pct)
+            if not self._perform_updates_install_slapt(current_step, steps):
+                return self._abort_updates()
+            GLib.idle_add(self._set_progress, 2*len_slapt / steps)
         # now for flatpak updates, just download first
         if os.access(FLATPAK_BIN, os.X_OK) and len_flat > 0:
             GLib.idle_add(self.img_package_type.set_from_icon_name, FLATPAK_ICON,
                     Gtk.IconSize.DIALOG)
             current_step = 2*len_slapt
             max_next_step = 2*len_slapt + len_flat
-            self._perform_updates_download_flatpaks(current_step, steps)
-            current_pct_frac = (max_next_step) / steps
-            current_pct = round(100 * current_pct_frac)
-            GLib.idle_add(self.progressbar_pct.set_fraction, current_pct_frac)
-            GLib.idle_add(self.label_pct.set_text, _("%d %% complete") % current_pct)
+            if not self._perform_updates_download_flatpaks(current_step, steps):
+                return self._abort_updates()
+            GLib.idle_add(self._set_progress, max_next_step / steps)
             # and update the flatpak updates now
             current_step = 2*len_slapt + len_flat
             max_next_step = 2*len_slapt + 2*len_flat
-            self._perform_updates_install_flatpaks(current_step, max_next_step, steps)
-            current_pct_frac = (max_next_step) / steps
-            current_pct = round(100 * current_pct_frac)
-            GLib.idle_add(self.progressbar_pct.set_fraction, current_pct_frac)
-            GLib.idle_add(self.label_pct.set_text, _("%d %% complete") % current_pct)
-            # remove unused flatpak runtimes
+            if not self._perform_updates_install_flatpaks(current_step,
+                    max_next_step, steps):
+                return self._abort_updates()
+            GLib.idle_add(self._set_progress, max_next_step / steps)
+            # remove unused flatpak runtimes. This and the step below only
+            # tidy up after updates that have already been applied, so they
+            # report their own failures and the run carries on regardless.
             current_step = 2*len_slapt + 2*len_flat
             self._perform_updates_remove_unused_flatpaks(current_step, steps)
-            current_pct_frac = (2*len_slapt + 2*len_flat + 1) / steps
-            current_pct = round(100 * current_pct_frac)
-            GLib.idle_add(self.progressbar_pct.set_fraction, current_pct_frac)
-            GLib.idle_add(self.label_pct.set_text, _("%d %% complete") % current_pct)
+            GLib.idle_add(self._set_progress,
+                    (2*len_slapt + 2*len_flat + 1) / steps)
             # update remaining flatpaks (are there any at this point? Just to be
             # certain)
             current_step = 2*len_slapt + 2*len_flat + 1
             self._perform_updates_update_rest_of_flatpaks(current_step, steps)
-        GLib.idle_add(self.img_package_type.set_from_icon_name, 'gtk-ok',
+        GLib.idle_add(self.img_package_type.set_from_icon_name, DONE_ICON,
                 Gtk.IconSize.DIALOG)
-        GLib.idle_add(self.progressbar_pct.set_fraction, 1)
-        GLib.idle_add(self.label_pct.set_text, _("%d %% complete") % 100)
-
         self.updates_task_running = False
-        GLib.idle_add(self.label_upgrade.set_text, _("All updates have completed successfully."))
-        GLib.idle_add(self.progressbar_pct.set_fraction, 1)
-        GLib.idle_add(self.label_pct.set_text, _("%d %% complete") % 100)
-        GLib.idle_add(self.dialog_success.show)
+        GLib.idle_add(self._set_progress, 1)
+        GLib.idle_add(self._on_updates_finished)
         return False # stop the idle handler
+
+    def _abort_updates(self):
+        # This runs in a worker thread. The step that failed has already put
+        # the error on screen through _show_error, which also stops the
+        # pulsing progress bar, so all that is left is to end the run without
+        # going on to claim it succeeded.
+        logger.debug("update run stopped after a failed step")
+        return False # stop the idle handler
+
+    def _on_updates_finished(self):
+        # This runs on the main (GTK) thread, no need for GLib.idle_add()
+        text = _("All updates have completed successfully.")
+        self._set_status(text)
+        if self.tray_icon is not None:
+            self.tray_icon.set_from_icon_name(DONE_ICON)
+            self._tray_refresh()
+        self._notify(_("Salix Update Manager"), text, DONE_ICON)
+        # Only reached when every step succeeded, since a failure stops the
+        # run in _perform_updates. That is what makes it safe for a left click
+        # on the tray icon to dismiss everything from here on.
+        self.updates_complete = True
+        # The summary is only worth showing if the window is already up. If
+        # the user has moved on, do not drag them back for it: a click on the
+        # tray icon just clears everything away.
+        if self.window.get_visible():
+            self.dialog_success.show()
+        elif self.exit_timeout is not None:
+            # Nobody is watching, so do not sit in the tray forever: the
+            # notifier loop cannot check for updates again until this exits.
+            logger.debug("closing in %d seconds", self.exit_timeout)
+            self.exit_timeout_id = GLib.timeout_add_seconds(self.exit_timeout,
+                    self._quit)
+        return False  # stop the idle handler
 
     def _perform_updates_download_slapt(self, steps):
         # This runs in a worker thread: do only blocking I/O & parsing here.
         # All GTK actions should be added with GLib.idle_add
+        # Returns True when the step succeeded, False to stop the whole run.
         try:
             env = os.environ.copy()
             env["LANG"] = "C.utf8"
@@ -390,28 +662,27 @@ class SalixUpdateManager:
                     current_step = int(line.split(" ")[0].split("/")[0])
                     current_pkg = line.split(" ")[3]
                     current_pkg_ver = line.split(" ")[4]
-                    GLib.idle_add(self.label_upgrade.set_text, _("Downloading %s %s") %
+                    GLib.idle_add(self._set_status, _("Downloading %s %s") %
                             (current_pkg, current_pkg_ver))
-                    current_pct_frac = current_step / steps
-                    current_pct = round(100 * current_pct_frac)
-                    GLib.idle_add(self.progressbar_pct.set_fraction, current_pct_frac)
-                    GLib.idle_add(self.label_pct.set_text, _("%d %% complete") % current_pct)
+                    GLib.idle_add(self._set_progress, current_step / steps)
             process.wait()
             if process.returncode != 0:
                 label_text = _("Package download failed.") + " "
                 label_text = label_text + _("Please try again or check your network connection and available disk space if the issue persists.")
-                GLib.idle_add(self.label_error.set_text, label_text)
-                GLib.idle_add(self.dialog_error.show)
+                GLib.idle_add(self._show_error, label_text)
+                return False
         except Exception as e:
             label_text = _("Exception") + "\n" + _("Package download failed.") + " "
             label_text = label_text + _("Please try again or check your network connection and available disk space if the issue persists.")
-            label_text = label_text + '\n\n' + e
-            GLib.idle_add(self.label_error.set_text, label_text)
-            GLib.idle_add(self.dialog_error.show)
+            label_text = label_text + '\n\n' + str(e)
+            GLib.idle_add(self._show_error, label_text)
+            return False
+        return True
 
     def _perform_updates_install_slapt(self, current_step, steps):
         # This runs in a worker thread: do only blocking I/O & parsing here.
         # All GTK actions should be added with GLib.idle_add
+        # Returns True when the step succeeded, False to stop the whole run.
         try:
             env = os.environ.copy()
             env["LANG"] = "C.utf8"
@@ -436,35 +707,31 @@ class SalixUpdateManager:
                 if parsing_progress and line.startswith("Upgrading package "):
                     current_step = current_step + 1
                     current_pkg = line.split(" ")[4]
-                    GLib.idle_add(self.label_upgrade.set_text, _("Updating %s") % current_pkg)
-                    current_pct_frac = current_step / steps
-                    current_pct = round(100 * current_pct_frac)
-                    GLib.idle_add(self.progressbar_pct.set_fraction, current_pct_frac)
-                    GLib.idle_add(self.label_pct.set_text, _("%d %% complete") % current_pct)
+                    GLib.idle_add(self._set_status, _("Updating %s") % current_pkg)
+                    GLib.idle_add(self._set_progress, current_step / steps)
                 if parsing_progress and line.startswith("Installing package "):
                     current_step = current_step + 1
                     current_pkg = line.split(" ")[2]
-                    GLib.idle_add(self.label_upgrade.set_text, _("Installing %s") % current_pkg)
-                    current_pct_frac = current_step / steps
-                    current_pct = round(100 * current_pct_frac)
-                    GLib.idle_add(self.progressbar_pct.set_fraction, current_pct_frac)
-                    GLib.idle_add(self.label_pct.set_text, _("%d %% complete") % current_pct)
+                    GLib.idle_add(self._set_status, _("Installing %s") % current_pkg)
+                    GLib.idle_add(self._set_progress, current_step / steps)
             process.wait()
             if process.returncode != 0:
                 label_text = _("Package installation failed.") + " "
                 label_text = label_text + _("Please try again or check your network connection and available disk space if the issue persists.")
-                GLib.idle_add(self.label_error.set_text, label_text)
-                GLib.idle_add(self.dialog_error.show)
+                GLib.idle_add(self._show_error, label_text)
+                return False
         except Exception as e:
             label_text = _("Exception") + _("Package installation failed.") + " "
             label_text = label_text + _("Please try again or check your network connection and available disk space if the issue persists.")
-            label_text = label_text + '\n\n' + e
-            GLib.idle_add(self.label_error.set_text, label_text)
-            GLib.idle_add(self.dialog_error.show)
+            label_text = label_text + '\n\n' + str(e)
+            GLib.idle_add(self._show_error, label_text)
+            return False
+        return True
 
     def _perform_updates_download_flatpaks(self, current_step, steps):
         # This runs in a worker thread: do only blocking I/O & parsing here.
         # All GTK actions should be added with GLib.idle_add
+        # Returns True when the step succeeded, False to stop the whole run.
         try:
             env = os.environ.copy()
             env["LANG"] = "C.utf8"
@@ -487,28 +754,27 @@ class SalixUpdateManager:
                 if line.startswith("Updating ") or line.startswith("Installing "):
                     current_step = current_step + 1
                     current_flatpak_id = line.split(" ")[1].split("/")[1]
-                    GLib.idle_add(self.label_upgrade.set_text, _("Downloading %s") %
+                    GLib.idle_add(self._set_status, _("Downloading %s") %
                             (current_flatpak_id))
-                    current_pct_frac = current_step / steps
-                    current_pct = round(100 * current_pct_frac)
-                    GLib.idle_add(self.progressbar_pct.set_fraction, current_pct_frac)
-                    GLib.idle_add(self.label_pct.set_text, _("%d %% complete") % current_pct)
+                    GLib.idle_add(self._set_progress, current_step / steps)
             process.wait()
             if process.returncode != 0:
                 label_text = _("Flatpak download failed.") + " "
                 label_text = label_text + _("Please try again or check your network connection and available disk space if the issue persists.")
-                GLib.idle_add(self.label_error.set_text, label_text)
-                GLib.idle_add(self.dialog_error.show)
+                GLib.idle_add(self._show_error, label_text)
+                return False
         except Exception as e:
             label_text = _("Exception") + "\n" + _("Flatpak download failed.") + " "
             label_text = label_text + _("Please try again or check your network connection and available disk space if the issue persists.")
-            label_text = label_text + '\n\n' + e
-            GLib.idle_add(self.label_error.set_text, label_text)
-            GLib.idle_add(self.dialog_error.show)
+            label_text = label_text + '\n\n' + str(e)
+            GLib.idle_add(self._show_error, label_text)
+            return False
+        return True
 
     def _perform_updates_install_flatpaks(self, current_step, max_next_step, steps):
         # This runs in a worker thread: do only blocking I/O & parsing here.
         # All GTK actions should be added with GLib.idle_add
+        # Returns True when the step succeeded, False to stop the whole run.
         try:
             env = os.environ.copy()
             env["LANG"] = "C.utf8"
@@ -539,29 +805,29 @@ class SalixUpdateManager:
                     if current_step > max_next_step:
                         current_step = max_next_step
                     current_flatpak_id = line.split(" ")[1].split("/")[1]
-                    GLib.idle_add(self.label_upgrade.set_text, _("Installing %s") % current_flatpak_id)
-                    current_pct_frac = current_step / steps
-                    current_pct = round(100 * current_pct_frac)
-                    GLib.idle_add(self.progressbar_pct.set_fraction, current_pct_frac)
-                    GLib.idle_add(self.label_pct.set_text, _("%d %% complete") % current_pct)
+                    GLib.idle_add(self._set_status, _("Installing %s") % current_flatpak_id)
+                    GLib.idle_add(self._set_progress, current_step / steps)
             process.wait()
             if process.returncode != 0:
                 label_text = _("Flatpak installation failed.") + " "
                 label_text = label_text + _("Please try again or check your network connection and available disk space if the issue persists.")
-                GLib.idle_add(self.label_error.set_text, label_text)
-                GLib.idle_add(self.dialog_error.show)
+                GLib.idle_add(self._show_error, label_text)
+                return False
         except Exception as e:
             label_text = _("Exception") + "\n" + _("Flatpak installation failed.") + " "
             label_text = label_text + _("Please try again or check your network connection and available disk space if the issue persists.")
-            label_text = label_text + '\n\n' + e
-            GLib.idle_add(self.label_error.set_text, label_text)
-            GLib.idle_add(self.dialog_error.show)
+            label_text = label_text + '\n\n' + str(e)
+            GLib.idle_add(self._show_error, label_text)
+            return False
+        return True
 
     def _perform_updates_remove_unused_flatpaks(self, current_step, steps):
         # This runs in a worker thread: do only blocking I/O & parsing here.
         # All GTK actions should be added with GLib.idle_add
+        # Tidying up after the updates have already been applied, so a failure
+        # here is reported but does not stop the run: no return value.
         try:
-            GLib.idle_add(self.label_upgrade.set_text, _("Removing unused flatpaks"))
+            GLib.idle_add(self._set_status, _("Removing unused flatpaks"))
             env = os.environ.copy()
             env["LANG"] = "C.utf8"
             process = subprocess.Popen(
@@ -578,18 +844,18 @@ class SalixUpdateManager:
             process.wait()
             if process.returncode != 0:
                 label_text = _("Unused flatpak removal failed.")
-                GLib.idle_add(self.label_error.set_text, label_text)
-                GLib.idle_add(self.dialog_error.show)
+                GLib.idle_add(self._show_error, label_text, False)
         except Exception as e:
             label_text = _("Exception") + "\n" + _("Unused flatpak removal failed.") + " "
-            GLib.idle_add(self.label_error.set_text, label_text)
-            GLib.idle_add(self.dialog_error.show)
+            GLib.idle_add(self._show_error, label_text, False)
 
     def _perform_updates_update_rest_of_flatpaks(self, current_step, steps):
         # This runs in a worker thread: do only blocking I/O & parsing here.
         # All GTK actions should be added with GLib.idle_add
+        # Tidying up after the updates have already been applied, so a failure
+        # here is reported but does not stop the run: no return value.
         try:
-            GLib.idle_add(self.label_upgrade.set_text, _("Finalizing updates"))
+            GLib.idle_add(self._set_status, _("Finalizing updates"))
             env = os.environ.copy()
             env["LANG"] = "C.utf8"
             process = subprocess.Popen(
@@ -606,12 +872,10 @@ class SalixUpdateManager:
             process.wait()
             if process.returncode != 0:
                 label_text = _("Finalizing flatpak updates failed.")
-                GLib.idle_add(self.label_error.set_text, label_text)
-                GLib.idle_add(self.dialog_error.show)
+                GLib.idle_add(self._show_error, label_text, False)
         except Exception as e:
             label_text = _("Exception") + "\n" + _("Finalizing flatpak updates failed.")
-            GLib.idle_add(self.label_error.set_text, label_text)
-            GLib.idle_add(self.dialog_error.show)
+            GLib.idle_add(self._show_error, label_text, False)
 
     def _on_updates_parsed(self, slapt_upgrades, flatpak_upgrades):
         # This runs on the main (GTK) thread, no need for GLib.idle_add()
@@ -684,8 +948,8 @@ class SalixUpdateManager:
             slapt_upgrades = []
             label_text = _("Exception") + "\n" + _("Error getting slapt-get updates:") + " "
             label_text = label_text + _("Please try again or check your network connection and available disk space if the issue persists.")
-            GLib.idle_add(self.label_error.set_text, label_text)
-            GLib.idle_add(self.dialog_error.show)
+            label_text = label_text + '\n\n' + str(e)
+            GLib.idle_add(self._show_error, label_text)
         if os.access(FLATPAK_BIN, os.X_OK):
             try:
                 flatpak_upgrades = _get_flatpak_upgrades()
@@ -702,9 +966,8 @@ class SalixUpdateManager:
                 self.len_flat_updates = 0
                 label_text = _("Exception") + "\n" + _("Error getting flatpak updates:") + " "
                 label_text = label_text + _("Please try again or check your network connection and available disk space if the issue persists.")
-                label_text = label_text + '\n\n' + e
-                GLib.idle_add(self.label_error.set_text, label_text)
-                GLib.idle_add(self.dialog_error.show)
+                label_text = label_text + '\n\n' + str(e)
+                GLib.idle_add(self._show_error, label_text)
         else:
             flatpak_upgrades = []
         GLib.idle_add(self._on_updates_parsed, slapt_upgrades,
@@ -747,6 +1010,26 @@ class SalixUpdateManager:
 
         builder.connect_signals(self)
 
+        # Tray state. The icon only appears once the user has agreed to the
+        # updates, so until then this behaves exactly as it always did.
+        self.tray_icon = None
+        self.status_text = ""
+        self.pct_text = ""
+        self.updates_task_running = False
+        # updates_complete makes a left click on the tray icon dismiss
+        # everything, so it is only ever set after a run with no failures.
+        self.updates_complete = False
+        self.updates_failed = False
+        self.exit_timeout_id = None
+        config = _read_config()
+        self.notifications_enabled = _notifications_enabled(config)
+        self.exit_timeout = _exit_timeout(config)
+
+        # Connected here rather than in the .ui: the window's destroy handler
+        # is gtk_main_quit, so a stray close while hidden in the tray would
+        # otherwise abandon a running update.
+        self.window.connect("delete-event", self.on_window_delete_event)
+
         self.dialog_reading.show()
         self.reading_task_running = False
         # Start pulsating progressbar
@@ -757,7 +1040,6 @@ class SalixUpdateManager:
         self.populate_updates_task = threading.Thread(target=self._populate_updates_list)
         self.populate_updates_task.daemon = True
         self.populate_updates_task.start()
-        self.updates_complete = False
 
 def main(argv=None):
     """Main entry point for Salix Update Manager."""

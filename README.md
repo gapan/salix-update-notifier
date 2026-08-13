@@ -25,6 +25,30 @@ action that controls this is `org.salixos.salix-update-manager`,
 installed in `/usr/share/polkit-1/actions`, and it can be adjusted there
 if a different authorization policy is preferred.
 
+Once you press OK the window gets out of the way and the update carries
+on in the system tray. Hovering over the tray icon shows what is being
+updated and how far along it is, and clicking it brings the window back.
+The icon changes when everything has finished, and clicking it then
+closes the update manager and clears the icon away without bringing up
+any further windows. If `notification=true` is set in the configuration
+file, a notification is also shown when the update finishes.
+
+Left to itself, the finished tray icon closes on its own after two
+minutes, so that an icon nobody noticed does not keep the notifier from
+checking for updates again. Set `exit-timeout` in the configuration file
+to change how long it waits: the value is a number with an optional
+`s`, `m`, `h` or `d` suffix, in the same style as `interval`. Setting it
+to `never` (or to `0`) keeps the tray icon and window around until they
+are dismissed by hand. The countdown only runs while the window is
+hidden, and bringing the window back up cancels it. Should
+anything go wrong, the update stops at the step that failed rather than
+carrying on, the window comes back on its own to show the error instead
+of leaving it hidden in the tray, and clicking the icon brings the
+window up as usual rather than closing it. The final flatpak tidying-up
+steps are the exception: by then the updates have already been applied,
+so a failure there is reported but the run still finishes and counts as
+a success.
+
 If flatpak is installed, you will first be asked to choose between
 updating the system installation and updating only your own user's
 flatpak installation. Only the former goes through polkit; updating your
