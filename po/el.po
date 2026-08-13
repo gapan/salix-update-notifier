@@ -4,14 +4,14 @@
 # 
 # Translators:
 # gapan <vlahavas@gmail.com>, 2011
-# gapan <vlahavas@gmail.com>, 2025
+# gapan <vlahavas@gmail.com>, 2025-2026
 msgid ""
 msgstr ""
 "Project-Id-Version: Salix\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2025-10-23 21:46+0300\n"
+"POT-Creation-Date: 2026-08-13 17:54+0300\n"
 "PO-Revision-Date: 2011-04-05 16:32+0000\n"
-"Last-Translator: gapan <vlahavas@gmail.com>, 2025\n"
+"Last-Translator: gapan <vlahavas@gmail.com>, 2025-2026\n"
 "Language-Team: Greek (http://app.transifex.com/gapan/salix/language/el/)\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -44,6 +44,7 @@ msgstr "Παρουσιάζει μια ενημέρωση στη μπάρα ερ�
 
 #: salix-update-manager.desktop.in.h:1
 #: src/salix-update-manager-select-window.c:67 src/salix-update-manager.ui:9
+#: src/salix-update-manager:618
 msgid "Salix Update Manager"
 msgstr "Εφαρμογή ενημέρωσης του Salix"
 
@@ -127,137 +128,140 @@ msgstr "Ολοκλήρωση ενημερώσεων"
 msgid "OK"
 msgstr "ΟΚ"
 
-#: src/salix-update-manager.ui:575 src/salix-update-manager:354
+#: src/salix-update-manager.ui:575 src/salix-update-manager:613
 msgid "All updates have completed successfully."
 msgstr "Όλες οι ενημερώσεις ολοκληρώθηκαν με επιτυχία."
 
-#: src/salix-update-manager:89 src/salix-update-manager:200
+#: src/salix-update-manager:207 src/salix-update-manager:318
 msgid "new"
 msgstr "νέο"
 
-#: src/salix-update-manager:310 src/salix-update-manager:317
-#: src/salix-update-manager:328 src/salix-update-manager:336
-#: src/salix-update-manager:343 src/salix-update-manager:351
-#: src/salix-update-manager:356 src/salix-update-manager:393
-#: src/salix-update-manager:438 src/salix-update-manager:446
-#: src/salix-update-manager:490 src/salix-update-manager:541
+#: src/salix-update-manager:418
+msgid "Show window"
+msgstr "Εμφάνιση του παραθύρου"
+
+#: src/salix-update-manager:424
+msgid "Quit"
+msgstr "Έξοδος"
+
+#: src/salix-update-manager:459
 #, python-format
 msgid "%d %% complete"
 msgstr "%d %% ολοκληρώθηκε"
 
-#: src/salix-update-manager:388
+#: src/salix-update-manager:665
 #, python-format
 msgid "Downloading %s %s"
 msgstr "Γίνεται λήψη του %s %s"
 
-#: src/salix-update-manager:396 src/salix-update-manager:401
+#: src/salix-update-manager:670 src/salix-update-manager:675
 msgid "Package download failed."
 msgstr "Η λήψη του πακέτου απέτυχε."
 
-#: src/salix-update-manager:397 src/salix-update-manager:402
-#: src/salix-update-manager:450 src/salix-update-manager:455
-#: src/salix-update-manager:494 src/salix-update-manager:499
-#: src/salix-update-manager:545 src/salix-update-manager:550
-#: src/salix-update-manager:681 src/salix-update-manager:699
+#: src/salix-update-manager:671 src/salix-update-manager:676
+#: src/salix-update-manager:720 src/salix-update-manager:725
+#: src/salix-update-manager:763 src/salix-update-manager:768
+#: src/salix-update-manager:813 src/salix-update-manager:818
+#: src/salix-update-manager:950 src/salix-update-manager:968
 msgid ""
 "Please try again or check your network connection and available disk space "
 "if the issue persists."
 msgstr "Παρακαλώ δοκιμάστε ξανά ή ελέγξτε τη σύνδεση δικτύου σας και το διαθέσιμο χώρο στο δίσκο σας αν το πρόβλημα παραμένει."
 
-#: src/salix-update-manager:401 src/salix-update-manager:454
-#: src/salix-update-manager:498 src/salix-update-manager:549
-#: src/salix-update-manager:579 src/salix-update-manager:607
-#: src/salix-update-manager:680 src/salix-update-manager:698
+#: src/salix-update-manager:675 src/salix-update-manager:724
+#: src/salix-update-manager:767 src/salix-update-manager:817
+#: src/salix-update-manager:849 src/salix-update-manager:877
+#: src/salix-update-manager:949 src/salix-update-manager:967
 msgid "Exception"
 msgstr "Εξαίρεση"
 
-#: src/salix-update-manager:434
+#: src/salix-update-manager:710
 #, python-format
 msgid "Updating %s"
 msgstr "Γίνεται ενημέρωση του %s"
 
-#: src/salix-update-manager:442 src/salix-update-manager:537
+#: src/salix-update-manager:715 src/salix-update-manager:808
 #, python-format
 msgid "Installing %s"
 msgstr "Γίνεται εγκατάσταση του %s"
 
-#: src/salix-update-manager:449 src/salix-update-manager:454
+#: src/salix-update-manager:719 src/salix-update-manager:724
 msgid "Package installation failed."
 msgstr "Η εγκατάσταση του πακέτου απέτυχε."
 
-#: src/salix-update-manager:485
+#: src/salix-update-manager:757
 #, python-format
 msgid "Downloading %s"
 msgstr "Γίνεται λήψη του %s"
 
-#: src/salix-update-manager:493 src/salix-update-manager:498
+#: src/salix-update-manager:762 src/salix-update-manager:767
 msgid "Flatpak download failed."
 msgstr "Η λήψη του flatpak απέτυχε."
 
-#: src/salix-update-manager:544 src/salix-update-manager:549
+#: src/salix-update-manager:812 src/salix-update-manager:817
 msgid "Flatpak installation failed."
 msgstr "Η εγκατάσταση του flatpak απέτυχε."
 
-#: src/salix-update-manager:559
+#: src/salix-update-manager:830
 msgid "Removing unused flatpaks"
 msgstr "Γίνεται απομάκρυνση των flatpak που δεν χρησιμοποιούνται."
 
-#: src/salix-update-manager:575 src/salix-update-manager:579
+#: src/salix-update-manager:846 src/salix-update-manager:849
 msgid "Unused flatpak removal failed."
 msgstr "Η απομάκρυνση των flatpak που δεν χρησιμοποιούνται απέτυχε."
 
-#: src/salix-update-manager:587
+#: src/salix-update-manager:858
 msgid "Finalizing updates"
 msgstr "Γίνεται ολοκλήρωση των ενημερώσεων."
 
-#: src/salix-update-manager:603 src/salix-update-manager:607
+#: src/salix-update-manager:874 src/salix-update-manager:877
 msgid "Finalizing flatpak updates failed."
 msgstr "Η ολοκλήρωση των ενημερώσεων flatpak απέτυχε."
 
-#: src/salix-update-manager:644
+#: src/salix-update-manager:913
 msgid "1 package will be updated."
 msgstr "1 πακέτο θα ενημερωθεί."
 
-#: src/salix-update-manager:646
+#: src/salix-update-manager:915
 #, python-format
 msgid "%d packages will be updated."
 msgstr "%d πακέτα θα ενημερωθούν."
 
-#: src/salix-update-manager:649
+#: src/salix-update-manager:918
 msgid "1 new package will be installed as a dependency."
 msgstr "1 νέο πακέτο θα εγκατασταθεί ως εξάρτηση."
 
-#: src/salix-update-manager:651
+#: src/salix-update-manager:920
 #, python-format
 msgid "%d new packages will be installed as dependencies."
 msgstr "%d νέα πακέτα θα εγκατασταθούν ως εξαρτήσεις."
 
-#: src/salix-update-manager:656
+#: src/salix-update-manager:925
 msgid "1 flatpak will be updated."
 msgstr "1 flatpak θα ενημερωθεί."
 
-#: src/salix-update-manager:658
+#: src/salix-update-manager:927
 #, python-format
 msgid "%d flatpaks will be updated."
 msgstr "%d flatpak θα ενημερωθούν."
 
-#: src/salix-update-manager:663
+#: src/salix-update-manager:932
 msgid "1 new flatpak runtime will be installed as a dependency."
 msgstr "1 νέα βιβλιοθήκη flatpak θα εγκατασταθεί ως εξάρτηση."
 
-#: src/salix-update-manager:665
+#: src/salix-update-manager:934
 #, python-format
 msgid "%d new flatpak runtimes will be installed as dependencies."
 msgstr "%d νέες βιβλιοθήκες flatpak θα εγκατασταθούν ως εξαρτήσεις."
 
-#: src/salix-update-manager:668
+#: src/salix-update-manager:937
 msgid "Do you want to proceed with these software updates?"
 msgstr "Επιθυμείτε να συνεχίσετε με αυτές τις ενημερώσεις λογισμικού;"
 
-#: src/salix-update-manager:680
+#: src/salix-update-manager:949
 msgid "Error getting slapt-get updates:"
 msgstr "Σφάλμα κατά τη λήψη των ενημερώσεων slapt-get:"
 
-#: src/salix-update-manager:698
+#: src/salix-update-manager:967
 msgid "Error getting flatpak updates:"
 msgstr "Σφάλμα κατά τη λήψη των ενημερώσεων flatpak:"
