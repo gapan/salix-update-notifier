@@ -44,7 +44,7 @@ FLATPAK_BIN = "/usr/bin/flatpak"
 SLAPT_GET_ICON = "package"
 FLATPAK_ICON = "flatpak"
 # Same icon name the C tray icon uses, so the run looks continuous.
-TRAY_ICON = "updates-notifier"
+TRAY_ICON = "salix-update-manager"
 DONE_ICON = "gtk-ok"
 ERROR_ICON = "dialog-error"
 
