@@ -138,7 +138,7 @@ msgstr "nou"
 
 #: src/salix-update-manager:418
 msgid "Show window"
-msgstr ""
+msgstr "Mostra la finestra"
 
 #: src/salix-update-manager:424
 msgid "Quit"

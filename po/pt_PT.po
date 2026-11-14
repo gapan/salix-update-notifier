@@ -137,7 +137,7 @@ msgstr "novo"
 
 #: src/salix-update-manager:418
 msgid "Show window"
-msgstr ""
+msgstr "Mostrar janela"
 
 #: src/salix-update-manager:424
 msgid "Quit"
