@@ -19,5 +19,6 @@ New [1morg.gimp.GIMP[22m permissions:
  4.     com.github.tchx84.Flatseal           stable u  flathub < 930.5 kB
  5.     org.gimp.GIMP                        stable u  flathub < 102.5 MB
  6.     org.kde.Platform                     6.8    r
+ 7.     org.kde.Platform.Locale              6.8    r
 
 Proceed with these changes to the system installation? [Y/n]: 

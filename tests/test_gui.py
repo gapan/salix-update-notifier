@@ -118,6 +118,44 @@ class WindowTests(GuiTestCase):
             "Platform (org.gnome.Platform) [stable] (new)",
         ])
 
+    def test_removals_are_listed_last(self):
+        self.load_updates([], [flatpak("org.kde.Platform", "r"),
+                               flatpak("org.gimp.GIMP")])
+        labels = [row.get_child().get_children()[1].get_text()
+                  for row in self.app.list_box.get_children()]
+        self.assertEqual(labels, [
+            "GIMP (org.gimp.GIMP) 1.0 (stable) -> 2.0",
+            "Platform (org.kde.Platform) [stable] (to be removed)",
+        ])
+
+
+class PerformUpdatesTests(GuiTestCase):
+    """Which steps a run goes through, with the steps themselves mocked."""
+
+    def run_updates(self, flatpak_upgrades):
+        self.load_updates([], flatpak_upgrades)
+        steps = {}
+        for name in ("_perform_updates_download_flatpaks",
+                     "_perform_updates_install_flatpaks",
+                     "_perform_updates_remove_unused_flatpaks",
+                     "_perform_updates_update_rest_of_flatpaks"):
+            steps[name] = mock.Mock(return_value=True)
+            setattr(self.app, name, steps[name])
+        with mock.patch.object(m, "FLATPAK_BIN", support.FAKE_FLATPAK), \
+             mock.patch.object(m.os, "geteuid", return_value=1000):
+            self.app._perform_updates()
+        return steps
+
+    def test_only_removals_still_run_flatpak(self):
+        steps = self.run_updates([flatpak("org.kde.Platform", "r")])
+        steps["_perform_updates_install_flatpaks"].assert_called_once()
+
+    def test_removals_are_not_counted_as_steps(self):
+        steps = self.run_updates([flatpak("org.a.A"), flatpak("org.b.B", "r")])
+        # 1 flatpak: download + install, plus the 2 tidying-up steps
+        args = steps["_perform_updates_download_flatpaks"].call_args[0]
+        self.assertEqual(args, (0, 4))
+
 
 class SummaryTests(GuiTestCase):
 
@@ -164,6 +202,17 @@ class SummaryTests(GuiTestCase):
         self.assertEqual(
             self.summary_lines([slapt("a")], [flatpak("org.a.A")]),
             ["1 package will be updated.", "1 flatpak will be updated."])
+
+    def test_removals(self):
+        self.assertEqual(
+            self.summary_lines([], [flatpak("org.a.A"), flatpak("org.b.B", "r"),
+                                    flatpak("org.c.C", "r")]),
+            ["1 flatpak will be updated.", "2 flatpaks will be removed."])
+
+    def test_only_a_removal(self):
+        self.assertEqual(self.summary_lines([], [flatpak("org.b.B", "r")]),
+                         ["1 flatpak will be removed."])
+        self.assertFalse(self.app.dialog_no_updates.get_visible())
 
 
 class ErrorTests(GuiTestCase):

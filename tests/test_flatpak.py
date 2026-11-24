@@ -69,7 +69,7 @@ class FlatpakUpgradeTests(FlatpakTestCase):
     def test_upgrades(self):
         upgrades = {(u["flatpak_id"], u["branch"]): u
                     for u in m._get_flatpak_upgrades()}
-        self.assertEqual(len(upgrades), 6)
+        self.assertEqual(len(upgrades), 7)
         self.assertEqual(upgrades[("org.gimp.GIMP", "stable")], {
             "flatpak_id": "org.gimp.GIMP", "branch": "stable", "action": "u",
             "name": "GNU Image Manipulation Program",
@@ -87,6 +87,21 @@ class FlatpakUpgradeTests(FlatpakTestCase):
             "flatpak_id": "org.gnome.Platform", "branch": "51", "action": "i",
             "name": "gnome platform", "old_version": "",
             "new_version": "(new)"})
+
+    def test_removals(self):
+        upgrades = {(u["flatpak_id"], u["branch"]): u
+                    for u in m._get_flatpak_upgrades()}
+        self.assertEqual(upgrades[("org.kde.Platform", "6.8")], {
+            "flatpak_id": "org.kde.Platform", "branch": "6.8", "action": "r",
+            "name": "kde platform", "old_version": "", "new_version": ""})
+
+    def test_removal_missing_from_the_remote(self):
+        # End-of-life refs can disappear from the remote; that must not stop
+        # the rest of the list from being read.
+        upgrades = {(u["flatpak_id"], u["branch"]): u
+                    for u in m._get_flatpak_upgrades()}
+        self.assertEqual(upgrades[("org.kde.Platform.Locale", "6.8")]["name"],
+                         "org.kde.Platform.Locale")
 
 
 if __name__ == "__main__":

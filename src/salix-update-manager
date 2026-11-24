@@ -313,6 +313,13 @@ def _get_flatpak_upgrades():
             flatpak['old_version'] = installed_flatpaks[(flatpak['flatpak_id'], flatpak['branch'])]['old_version']
         except KeyError:
             flatpak['old_version'] = ''
+        if flatpak['action'] == 'r':
+            # Being removed, e.g. an end-of-life runtime. It may already be
+            # gone from the remote, so fall back to its ID for the name.
+            remote = remote_flatpaks.get((flatpak['flatpak_id'], flatpak['branch']))
+            flatpak['name'] = remote['name'] if remote else flatpak['flatpak_id']
+            flatpak['new_version'] = ''
+            continue
         flatpak['name'] = remote_flatpaks[(flatpak['flatpak_id'], flatpak['branch'])]['name']
         if flatpak['action'] == 'i':
             flatpak['new_version'] = "(" + _("new") + ")"
@@ -347,7 +354,9 @@ class SalixUpdateManager:
             label_text = f"{pkg['name']} {pkg['old_version']} -> {pkg['new_version']}"
         elif pkg_type == PkgType.FLATPAK:
             icon = Gtk.Image.new_from_icon_name(FLATPAK_ICON, Gtk.IconSize.DND)
-            if pkg['old_version'] == '':
+            if pkg['action'] == 'r':
+                label_text = f"{pkg['name']} ({pkg['flatpak_id']}) [{pkg['branch']}] " + _("(to be removed)")
+            elif pkg['old_version'] == '':
                 label_text = f"{pkg['name']} ({pkg['flatpak_id']}) [{pkg['branch']}] {pkg['new_version']}"
             else:
                 label_text = f"{pkg['name']} ({pkg['flatpak_id']}) {pkg['old_version']} ({pkg['branch']}) -> {pkg['new_version']}"
@@ -549,8 +558,12 @@ class SalixUpdateManager:
         len_slapt = len(self.slapt_get_upgrades)
         try:
             len_flat = self.len_flat
+            len_flat_removed = self.len_flat_removed
         except AttributeError: # when flatpak is not installed
             len_flat = 0
+            len_flat_removed = 0
+        # Removals are not counted as steps: they download nothing and print
+        # no "Updating" or "Installing" line, so they never move the bar.
         # steps = (download + install) packages + (download + install) flatpaks
         # + remove unused flatpak runtimes + update any remaining flatpaks
         steps = 2*len_slapt + 2*len_flat + 2
@@ -567,7 +580,7 @@ class SalixUpdateManager:
                 return self._abort_updates()
             GLib.idle_add(self._set_progress, 2*len_slapt / steps)
         # now for flatpak updates, just download first
-        if os.access(FLATPAK_BIN, os.X_OK) and len_flat > 0:
+        if os.access(FLATPAK_BIN, os.X_OK) and (len_flat > 0 or len_flat_removed > 0):
             GLib.idle_add(self.img_package_type.set_from_icon_name, FLATPAK_ICON,
                     Gtk.IconSize.DIALOG)
             current_step = 2*len_slapt
@@ -884,8 +897,13 @@ class SalixUpdateManager:
 
         for pkg in self.slapt_get_upgrades:
             self._add_listbox_entry(pkg, PkgType.SLACK)
+        # Removals go last, after everything that is updated or installed.
         for flatpak in self.flatpak_upgrades:
-            self._add_listbox_entry(flatpak, PkgType.FLATPAK)
+            if flatpak['action'] != 'r':
+                self._add_listbox_entry(flatpak, PkgType.FLATPAK)
+        for flatpak in self.flatpak_upgrades:
+            if flatpak['action'] == 'r':
+                self._add_listbox_entry(flatpak, PkgType.FLATPAK)
 
         self.list_box.show_all()
         self.reading_task_running = False
@@ -900,12 +918,14 @@ class SalixUpdateManager:
         try:
             len_flat_new = self.len_flat_new
             len_flat_updates = self.len_flat_updates
+            len_flat_removed = self.len_flat_removed
         except AttributeError: # when flatpak is not installed
             len_flat_new = 0
             len_flat_updates = 0
+            len_flat_removed = 0
         len_flat = len_flat_new + len_flat_updates
 
-        if len_slapt == 0 and len_flat == 0:
+        if len_slapt == 0 and len_flat == 0 and len_flat_removed == 0:
             self.dialog_no_updates.show()
         else:
             # Each count picks its own singular or plural form: new
@@ -932,6 +952,11 @@ class SalixUpdateManager:
             elif len_flat_new > 1:
                 summary.append(_("%d new flatpak runtimes will be installed as dependencies.") %
                         len_flat_new)
+            if len_flat_removed == 1:
+                summary.append(_("1 flatpak will be removed."))
+            elif len_flat_removed > 1:
+                summary.append(_("%d flatpaks will be removed.") %
+                        len_flat_removed)
             self.label_update_summary.set_text("\n".join(summary))
             self.label_question.set_text(_("Do you want to proceed with these software updates?"))
 
@@ -952,17 +977,23 @@ class SalixUpdateManager:
         if os.access(FLATPAK_BIN, os.X_OK):
             try:
                 flatpak_upgrades = _get_flatpak_upgrades()
-                self.len_flat = len(flatpak_upgrades)
                 self.len_flat_new = 0
+                self.len_flat_removed = 0
                 for flatpak in flatpak_upgrades:
                     if flatpak['action'] == 'i':
                         self.len_flat_new = self.len_flat_new + 1
+                    elif flatpak['action'] == 'r':
+                        self.len_flat_removed = self.len_flat_removed + 1
+                # len_flat counts what gets downloaded and installed, so it
+                # leaves removals out.
+                self.len_flat = len(flatpak_upgrades) - self.len_flat_removed
                 self.len_flat_updates = self.len_flat - self.len_flat_new
             except Exception as e:
                 flatpak_upgrades = []
                 self.len_flat = 0
                 self.len_flat_new = 0
                 self.len_flat_updates = 0
+                self.len_flat_removed = 0
                 label_text = _("Exception") + "\n" + _("Error getting flatpak updates:") + " "
                 label_text = label_text + _("Please try again or check your network connection and available disk space if the issue persists.")
                 label_text = label_text + '\n\n' + str(e)
