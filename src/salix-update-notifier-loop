@@ -13,6 +13,24 @@ DEFAULT_USER_INTERVAL="2h"
 CONFIG_FILE_LOCAL=$HOME/.config/salix-update-notifier
 CONFIG_FILE_GLOBAL=/etc/salix-update-notifier.conf
 
+# Print the value of setting $1 in $CONFIG_FILE. This follows the same rules
+# as _read_config() in salix-update-manager, and the tests check that the two
+# agree: whitespace around the key and the value does not count, lines
+# without "=" are skipped, and the first line with the key wins, even when
+# its value is empty.
+config_value() {
+	awk -v key="$1" '
+		index($0, "=") {
+			k = $0; sub(/=.*/, "", k)
+			gsub(/^[[:space:]]+|[[:space:]]+$/, "", k)
+			if (k != key) next
+			v = $0; sub(/^[^=]*=/, "", v)
+			gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
+			print v
+			exit
+		}' "$CONFIG_FILE"
+}
+
 read_configuration() {
 	# Read configuration, includes the default interval and whether to
 	# use a notification in addition to the tray icon
@@ -33,15 +51,12 @@ read_configuration() {
 	fi
 
 	if [ ! -z "$CONFIG_FILE" ]; then
-		grep -q "^notification=true$" $CONFIG_FILE && \
+		[ "$(config_value notification)" = "true" ] && \
 			[ -x /usr/bin/notify-send ] && \
 			NOTIFY_SEND="/usr/bin/notify-send"
-		INITIAL_INTERVAL=`grep "^initial-interval=" $CONFIG_FILE | \
-			head -n1 | sed "s/initial-interval=\(.*\)/\1/" `
-		INTERVAL=`grep "^interval=" $CONFIG_FILE | \
-			head -n1 | sed "s/interval=\(.*\)/\1/" `
-		USER_INTERVAL=`grep "^user-interval=" $CONFIG_FILE | \
-			head -n1 | sed "s/user-interval=\(.*\)/\1/" `
+		INITIAL_INTERVAL=$(config_value initial-interval)
+		INTERVAL=$(config_value interval)
+		USER_INTERVAL=$(config_value user-interval)
 	fi
 
 	[ -z $NOTIFY_SEND ] && NOTIFY_SEND=true # default action is to do nothing by running the true command

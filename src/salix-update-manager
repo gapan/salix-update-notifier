@@ -89,9 +89,9 @@ def _config_file():
 
 def _read_config():
     """
-    Read the configuration file into a dictionary. As in
-    salix-update-notifier-loop, the first occurrence of a key is the one that
-    counts.
+    Read the configuration file into a dictionary. The first occurrence of a
+    key is the one that counts. config_value() in salix-update-notifier-loop
+    follows the same rules, and the tests check that the two agree.
     """
     config = {}
     config_file = _config_file()
@@ -112,8 +112,8 @@ def _read_config():
 
 def _notifications_enabled(config):
     """
-    True when the configuration asks for notifications, matching the
-    "^notification=true$" grep in salix-update-notifier-loop.
+    True when the configuration asks for notifications, in the same way as
+    salix-update-notifier-loop decides it.
     """
     return config.get("notification") == "true"
 

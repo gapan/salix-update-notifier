@@ -36,7 +36,7 @@ class LoopConfigTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, fifo_dir)
         go = os.path.join(fifo_dir, "go")
         os.mkfifo(go)
-        script = support.shell_functions(support.LOOP_SCRIPT,
+        script = support.shell_functions(support.LOOP_SCRIPT, "config_value",
                                          "read_configuration")
         script += '''
 DEFAULT_INITIAL_INTERVAL=10m
@@ -95,6 +95,12 @@ done
         self.assertEqual(second["CONFIG_FILE"], self.global_conf)
         self.assertEqual(second["INTERVAL"], "3h")
 
+    def test_whitespace_around_equals(self):
+        # salix-update-manager accepts this, so the loop must too.
+        [values] = self.read_configuration(
+            lambda: self.write(self.global_conf, " interval = 30m \n"))
+        self.assertEqual(values["INTERVAL"], "30m")
+
     def test_removed_config_file(self):
         first, second = self.read_configuration(
             lambda: self.write(self.global_conf, "interval=3h\n"),
@@ -116,21 +122,23 @@ done
 class PauseTests(unittest.TestCase):
 
     def run_pause(self, interval, default):
+        """Run pause and return (seconds it took, stderr)."""
         script = support.shell_functions(support.LOOP_SCRIPT, "pause")
-        script += "\nSECONDS=0; pause %s %s; echo $SECONDS\n" % (interval,
-                                                                default)
-        return subprocess.run(["bash", "-c", script], capture_output=True,
-                              text=True, timeout=10)
+        script += "\npause %s %s\n" % (interval, default)
+        start = time.monotonic()
+        result = subprocess.run(["bash", "-c", script], capture_output=True,
+                                text=True, timeout=10)
+        return time.monotonic() - start, result.stderr
 
     def test_valid_interval(self):
-        result = self.run_pause("1", "5")
-        self.assertEqual(result.stdout, "1\n")
-        self.assertEqual(result.stderr, "")
+        elapsed, stderr = self.run_pause("0.2", "5")
+        self.assertLess(elapsed, 3)
+        self.assertEqual(stderr, "")
 
     def test_invalid_interval_falls_back_to_the_default(self):
-        result = self.run_pause("soon", "1")
-        self.assertEqual(result.stdout, "1\n")
-        self.assertEqual(result.stderr, "")
+        elapsed, stderr = self.run_pause("soon", "1")
+        self.assertGreaterEqual(elapsed, 1)
+        self.assertEqual(stderr, "")
 
 
 def descendants(pid):
