@@ -97,6 +97,19 @@ class FlatpakUpgradeTests(FlatpakTestCase):
             "flatpak_id": "org.kde.Platform", "branch": "6.8", "action": "r",
             "name": "kde platform", "old_version": "", "new_version": ""})
 
+    def test_refs_missing_from_the_remote(self):
+        # An out-of-date remote listing must not stop the list being read.
+        with mock.patch.object(m, "_get_remote_flatpaks", return_value={}):
+            upgrades = {(u["flatpak_id"], u["branch"]): u
+                        for u in m._get_flatpak_upgrades()}
+        self.assertEqual(len(upgrades), 7)
+        self.assertEqual(upgrades[("org.gimp.GIMP", "stable")], {
+            "flatpak_id": "org.gimp.GIMP", "branch": "stable", "action": "u",
+            "name": "org.gimp.GIMP", "old_version": "3.0.8",
+            "new_version": ""})
+        self.assertEqual(upgrades[("org.gnome.Platform", "51")]["new_version"],
+                         "(new)")
+
     def test_removal_missing_from_the_remote(self):
         # End-of-life refs can disappear from the remote; that must not stop
         # the rest of the list from being read.
@@ -125,6 +138,12 @@ class FlatpakPromptTests(FlatpakTestCase):
         # yes to the replacement, no to proceeding
         self.assertEqual([l for l in self.logged() if l.startswith("answer:")],
                          ["answer: y", "answer: n"])
+
+    def test_end_of_life_replacement_missing_from_the_remote(self):
+        self.use_update_fixture("flatpak-update-eol-rebase.txt")
+        upgrades = m._get_flatpak_upgrades()
+        self.assertEqual([(u["name"], u["new_version"]) for u in upgrades],
+                         [("org.example.New", "(new)"), ("org.example.Old", "")])
 
     def test_unknown_question_gives_up_instead_of_hanging(self):
         self.use_update_fixture("flatpak-update-unknown-prompt.txt")

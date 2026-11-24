@@ -320,18 +320,18 @@ def _get_flatpak_upgrades():
             flatpak['old_version'] = installed_flatpaks[(flatpak['flatpak_id'], flatpak['branch'])]['old_version']
         except KeyError:
             flatpak['old_version'] = ''
+        # The ref may be missing from the remote listing: an end-of-life
+        # ref that is being removed may already be gone, and the listing can
+        # be out of date. Fall back to the ID for the name rather than fail
+        # to list any flatpak updates at all.
+        remote = remote_flatpaks.get((flatpak['flatpak_id'], flatpak['branch']))
+        flatpak['name'] = remote['name'] if remote else flatpak['flatpak_id']
         if flatpak['action'] == 'r':
-            # Being removed, e.g. an end-of-life runtime. It may already be
-            # gone from the remote, so fall back to its ID for the name.
-            remote = remote_flatpaks.get((flatpak['flatpak_id'], flatpak['branch']))
-            flatpak['name'] = remote['name'] if remote else flatpak['flatpak_id']
             flatpak['new_version'] = ''
-            continue
-        flatpak['name'] = remote_flatpaks[(flatpak['flatpak_id'], flatpak['branch'])]['name']
-        if flatpak['action'] == 'i':
+        elif flatpak['action'] == 'i':
             flatpak['new_version'] = "(" + _("new") + ")"
         else:
-            flatpak['new_version'] = remote_flatpaks[(flatpak['flatpak_id'], flatpak['branch'])]['new_version']
+            flatpak['new_version'] = remote['new_version'] if remote else ''
     return available_updates
 
 #
