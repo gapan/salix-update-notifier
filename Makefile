@@ -68,6 +68,16 @@ pot:
 	rm salix-update-notifier.desktop.in.h
 	rm salix-update-manager.desktop.in.h
 
+# The GUI tests need a display; without xvfb-run they are skipped.
+.PHONY: check
+check:
+	@if command -v xvfb-run > /dev/null; then \
+		xvfb-run -a python3 -m unittest discover -s tests -v; \
+	else \
+		echo "xvfb-run not found, skipping the GUI tests"; \
+		python3 -m unittest discover -s tests -v; \
+	fi
+
 .PHONY: clean
 clean:
 	rm -f src/salix-update-notifier-tray-icon

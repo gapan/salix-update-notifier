@@ -1,0 +1,12 @@
+Reading Package Lists...Done
+The following NEW packages will be installed:
+  libadwaita-gtk3 
+The following packages will be upgraded:
+  gtk+3 xf86-video-intel 
+2 upgraded, 0 reinstalled, 1 newly installed, 0 to remove, 0 not upgraded.
+Need to get 12.4MB/12.4MB of archives.
+After unpacking 1.2MB of additional disk space will be used.
+libadwaita-gtk3-1.2.3-x86_64-1gv is to be installed
+gtk+3-3.24.43-x86_64-1 is to be upgraded to version 3.24.49-x86_64-1
+xf86-video-intel-git_20230223_31486f40-x86_64-1 is to be upgraded to version git_20240101_abcdef12-x86_64-1
+Done

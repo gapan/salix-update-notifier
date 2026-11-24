@@ -1,0 +1,93 @@
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+import support
+
+m = support.load_manager()
+
+
+class FlatpakTestCase(unittest.TestCase):
+    """Runs the flatpak functions against tests/fake-flatpak."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.log = os.path.join(tmp.name, "flatpak.log")
+        for patcher in (
+            mock.patch.object(m, "FLATPAK_BIN", support.FAKE_FLATPAK),
+            mock.patch.object(m, "FLATPAK_INSTALLATION", "--system"),
+            mock.patch.dict(os.environ, {
+                "FAKE_FLATPAK_FIXTURES": support.FIXTURES_DIR,
+                "FAKE_FLATPAK_LOG": self.log,
+            }),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def logged(self):
+        with open(self.log) as f:
+            return f.read().splitlines()
+
+
+class InstalledAndRemoteTests(FlatpakTestCase):
+
+    def test_installed_flatpaks(self):
+        installed = m._get_installed_flatpaks()
+        self.assertEqual(installed[("org.gimp.GIMP", "stable")],
+                         {"old_version": "3.0.8"})
+        # flatpak leaves the version column out entirely when it is empty
+        self.assertEqual(installed[("org.kde.Platform", "6.8")],
+                         {"old_version": ""})
+        self.assertEqual(len(installed), 8)
+        self.assertEqual(self.logged(), [
+            "args: list --system --all --columns=application,branch,version"])
+
+    def test_remote_flatpaks(self):
+        remote = m._get_remote_flatpaks()
+        self.assertEqual(remote[("org.gimp.GIMP", "stable")], {
+            "name": "GNU Image Manipulation Program",
+            "new_version": "3.0.8"})
+        self.assertEqual(remote[("org.gnome.Platform", "51")], {
+            "name": "gnome platform", "new_version": ""})
+        self.assertEqual(self.logged(), [
+            "args: remote-ls --system --all "
+            "--columns=application,name,version,branch"])
+
+
+class FlatpakUpgradeTests(FlatpakTestCase):
+
+    def test_answers_the_prompts_without_installing_anything(self):
+        m._get_flatpak_upgrades()
+        log = self.logged()
+        self.assertEqual(log[0], "args: update --system")
+        # yes to pulling in the missing runtime, no to actually proceeding
+        self.assertEqual([l for l in log if l.startswith("answer:")],
+                         ["answer: y", "answer: n"])
+
+    def test_upgrades(self):
+        upgrades = {(u["flatpak_id"], u["branch"]): u
+                    for u in m._get_flatpak_upgrades()}
+        self.assertEqual(len(upgrades), 6)
+        self.assertEqual(upgrades[("org.gimp.GIMP", "stable")], {
+            "flatpak_id": "org.gimp.GIMP", "branch": "stable", "action": "u",
+            "name": "GNU Image Manipulation Program",
+            "old_version": "3.0.8", "new_version": "3.0.8"})
+        self.assertEqual(
+            upgrades[("org.freedesktop.Platform.GL.default", "25.08")], {
+                "flatpak_id": "org.freedesktop.Platform.GL.default",
+                "branch": "25.08", "action": "u", "name": "Mesa",
+                "old_version": "25.3.3", "new_version": "25.3.3"})
+
+    def test_new_runtime(self):
+        upgrades = {(u["flatpak_id"], u["branch"]): u
+                    for u in m._get_flatpak_upgrades()}
+        self.assertEqual(upgrades[("org.gnome.Platform", "51")], {
+            "flatpak_id": "org.gnome.Platform", "branch": "51", "action": "i",
+            "name": "gnome platform", "old_version": "",
+            "new_version": "(new)"})
+
+
+if __name__ == "__main__":
+    unittest.main()

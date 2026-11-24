@@ -1,0 +1,11 @@
+Reading Package Lists...Done
+The following packages have been EXCLUDED:
+  glibc-zoneinfo kernel-generic kernel-headers kernel-modules kernel-source 
+  nodejs zzz-settings 
+The following packages will be upgraded:
+  depfinder 
+1 upgraded, 0 reinstalled, 0 newly installed, 0 to remove, 7 not upgraded.
+Need to get 0.0kB/27.0kB of archives.
+After unpacking 18.0kB disk space will be freed.
+depfinder-2.0-x86_64-1gv is to be upgraded to version 1.4.4-x86_64-1gv
+Done

@@ -1,0 +1,8 @@
+com.github.tchx84.Flatseal	stable	2.4.0
+org.freedesktop.Platform.GL.default	24.08	25.3.3
+org.freedesktop.Platform.GL.default	24.08extra	25.3.3
+org.freedesktop.Platform.GL.default	25.08	25.3.3
+org.freedesktop.Platform.GL.default	25.08-extra	25.3.3
+org.gimp.GIMP	stable	3.0.8
+org.kde.Platform	6.10
+org.kde.Platform	6.8

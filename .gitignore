@@ -5,3 +5,4 @@ org.salixos.salix-update-manager.policy
 src/salix-update-manager-select-window
 src/salix-update-notifier-tray-icon
 po/*.mo
+__pycache__/
