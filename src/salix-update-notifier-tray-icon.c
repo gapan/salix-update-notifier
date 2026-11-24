@@ -7,8 +7,10 @@
 #define GETTEXT_PACKAGE "salix-update-notifier"
 #define LOCALEDIR "/usr/share/locale"
 
+// Closing from the menu means "not now": exit non-zero so the notifier loop
+// does not go on to launch the update manager.
 static void close_app(GtkMenuItem *item, gpointer user_data) {
-    gtk_main_quit();
+    exit(1);
 }
 
 static void make_menu(GtkStatusIcon *status_icon, guint button, guint activate_time, gpointer user_data) {
