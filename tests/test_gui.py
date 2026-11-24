@@ -136,15 +136,22 @@ class SummaryTests(GuiTestCase):
             ["3 packages will be updated.",
              "2 new packages will be installed as dependencies."])
 
-    @unittest.expectedFailure
     def test_one_package_and_one_new_dependency(self):
-        # Known bug: the singular/plural choice looks at all slapt-get
-        # entries, new dependencies included, so this says
-        # "1 packages will be updated."
         self.assertEqual(
             self.summary_lines([slapt("a"), slapt("b", True)], []),
             ["1 package will be updated.",
              "1 new package will be installed as a dependency."])
+
+    def test_only_a_new_dependency(self):
+        self.assertEqual(self.summary_lines([slapt("a", True)], []),
+                         ["1 new package will be installed as a dependency."])
+
+    def test_no_blank_lines(self):
+        self.load_updates([slapt("a")], [flatpak("org.c.C", "i")])
+        self.assertEqual(self.app.label_update_summary.get_text(),
+                         "1 package will be updated.\n"
+                         "1 new flatpak runtime will be installed as a "
+                         "dependency.")
 
     def test_flatpaks(self):
         self.assertEqual(
