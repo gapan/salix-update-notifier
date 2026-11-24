@@ -49,6 +49,9 @@ DONE_ICON = "gtk-ok"
 ERROR_ICON = "dialog-error"
 
 CONFIG_FILE_GLOBAL = "/etc/salix-update-notifier.conf"
+# How long to wait for flatpak to say anything new while reading the list of
+# flatpak updates, before giving up on it.
+FLATPAK_LIST_TIMEOUT = 300
 # How long a finished run waits in the tray before closing itself, when the
 # configuration does not say otherwise.
 DEFAULT_EXIT_TIMEOUT = 120
@@ -266,34 +269,38 @@ def _get_flatpak_upgrades():
     new_env = dict(subprocess.os.environ)
     new_env['LANG'] = 'C.utf8'
     child = pexpect.spawn(f"{FLATPAK_BIN} update {FLATPAK_INSTALLATION}",
-            env=new_env, encoding="utf-8", timeout=None)
+            env=new_env, encoding="utf-8", timeout=FLATPAK_LIST_TIMEOUT)
     output_lines = []
     available_updates = []
-    while True:
-        try:
+    try:
+        while True:
             i = child.expect([
-                r"Do you want to install it\?.*",
-                r"Proceed with these changes.*",
+                r"Proceed with these changes.*\[Y/n\]: ",
+                # Any other yes/no question, such as "Do you want to install
+                # it?" for a missing runtime or "Replace it with ...?" for an
+                # end-of-life app. Saying yes only adds to the list shown
+                # before "Proceed", and it is what the real run's -y does.
+                r"\[Y/n\]: ",
                 pexpect.EOF,
                 pexpect.TIMEOUT
             ])
-            if i == 0:
-                # flatpak asks "Do you want to install it?"
-                child.sendline("y")
-            elif i == 1:
-                # flatpak asks "Proceed with these changes?"
-                child.sendline("n")
-            elif i == 2:
-                # End of process
-                break
-            elif i == 3:
-                # Timeout — optional handling
-                break
             output_lines.extend(child.before.splitlines())
-        except pexpect.exceptions.EOF:
-            break
-        except pexpect.exceptions.TIMEOUT:
-            break
+            if i == 0:
+                # Only listing the updates here, not applying them
+                child.sendline("n")
+            elif i == 1:
+                child.sendline("y")
+            elif i == 2:
+                break
+            else:
+                # Most likely a question this code does not know how to
+                # answer. Give up rather than wait forever.
+                last = child.before.strip().splitlines()[-1:] or [""]
+                raise RuntimeError(
+                    f"flatpak gave no new output for {FLATPAK_LIST_TIMEOUT} "
+                    f"seconds. Its last output was: {last[0]}")
+    finally:
+        child.close(force=True)
     # Combine all collected lines
     output = [line.strip() for line in output_lines if line.strip()]
     # Parse numbered entries

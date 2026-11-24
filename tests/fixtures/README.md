@@ -5,8 +5,11 @@ Saved command output used by the tests.
 - `slapt-get-upgrade-new-deps.txt`: written by hand in the same format, to
   cover new dependencies and package names that contain hyphens.
 - `flatpak-update.txt`: a trimmed real `LANG=C.utf8 flatpak update --system`
-  transcript. Lines ending in `[Y/n]: ` are prompts; `../fake-flatpak` waits
-  for an answer at each one.
+  transcript. Lines ending in `]: ` are prompts; `../fake-flatpak` waits for
+  an answer at each one.
+- `flatpak-update-eol-rebase.txt`, `flatpak-update-unknown-prompt.txt`:
+  written by hand in the same format, for flatpak's question about replacing
+  an end-of-life app, and for a question the app has no answer for.
 - `flatpak-list.txt`, `flatpak-remote-ls.txt`: real output of
   `flatpak list --system --all --columns=application,branch,version` and
   `flatpak remote-ls --system --all --columns=application,name,version,branch`,

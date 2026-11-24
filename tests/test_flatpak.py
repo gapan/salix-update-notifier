@@ -1,5 +1,7 @@
 import os
+import subprocess
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -102,6 +104,41 @@ class FlatpakUpgradeTests(FlatpakTestCase):
                     for u in m._get_flatpak_upgrades()}
         self.assertEqual(upgrades[("org.kde.Platform.Locale", "6.8")]["name"],
                          "org.kde.Platform.Locale")
+
+
+
+class FlatpakPromptTests(FlatpakTestCase):
+
+    def use_update_fixture(self, name):
+        patcher = mock.patch.dict(os.environ, {"FAKE_FLATPAK_UPDATE": name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_end_of_life_replacement(self):
+        self.use_update_fixture("flatpak-update-eol-rebase.txt")
+        remote = {("org.example.New", "stable"): {"name": "New",
+                                                  "new_version": "2.0"}}
+        with mock.patch.object(m, "_get_remote_flatpaks", return_value=remote):
+            upgrades = m._get_flatpak_upgrades()
+        self.assertEqual([(u["flatpak_id"], u["action"]) for u in upgrades],
+                         [("org.example.New", "i"), ("org.example.Old", "r")])
+        # yes to the replacement, no to proceeding
+        self.assertEqual([l for l in self.logged() if l.startswith("answer:")],
+                         ["answer: y", "answer: n"])
+
+    def test_unknown_question_gives_up_instead_of_hanging(self):
+        self.use_update_fixture("flatpak-update-unknown-prompt.txt")
+        start = time.monotonic()
+        with mock.patch.object(m, "FLATPAK_LIST_TIMEOUT", 1), \
+             self.assertRaises(RuntimeError) as raised:
+            m._get_flatpak_upgrades()
+        self.assertLess(time.monotonic() - start, 10)
+        self.assertIn("Which do you want to use (0 to abort)? [0-2]:",
+                      str(raised.exception))
+        # flatpak must not be left waiting for an answer
+        left = subprocess.run(["pgrep", "-f", support.FAKE_FLATPAK + " update"],
+                              capture_output=True, text=True).stdout
+        self.assertEqual(left, "")
 
 
 if __name__ == "__main__":

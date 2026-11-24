@@ -1,0 +1,11 @@
+Looking for updates…
+
+Required runtime for org.example.App/x86_64/stable (runtime/org.example.Platform/x86_64/1) found in remotes:
+   1) flathub
+   2) example
+Which do you want to use (0 to abort)? [0-2]: 
+
+        ID                       Branch Op Remote  Download
+ 1.     org.example.App          stable u  flathub < 10.0 MB
+
+Proceed with these changes to the system installation? [Y/n]: 
