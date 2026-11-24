@@ -35,3 +35,24 @@ def load_manager():
 
 def fixture(name):
     return os.path.join(FIXTURES_DIR, name)
+
+
+LOOP_SCRIPT = os.path.join(SRC_DIR, "salix-update-notifier-loop")
+
+
+def shell_functions(path, *names):
+    """
+    Return the source of the named functions from a bash script, so tests can
+    run them without running the script's top-level code.
+    """
+    import re
+    with open(path) as f:
+        text = f.read()
+    functions = []
+    for name in names:
+        match = re.search(r"^%s\(\) \{\n.*?^\}\n" % re.escape(name), text,
+                          re.MULTILINE | re.DOTALL)
+        if match is None:
+            raise LookupError("%s() not found in %s" % (name, path))
+        functions.append(match.group(0))
+    return "\n".join(functions)

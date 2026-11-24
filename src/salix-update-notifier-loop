@@ -17,6 +17,14 @@ read_configuration() {
 	# Read configuration, includes the default interval and whether to
 	# use a notification in addition to the tray icon
 
+	# Start from scratch every time, so that a setting removed from the
+	# file stops applying instead of keeping the value it had before.
+	CONFIG_FILE=
+	NOTIFY_SEND=
+	INITIAL_INTERVAL=
+	INTERVAL=
+	USER_INTERVAL=
+
 	# Check if there is a config file that should be read
 	if [ -f $CONFIG_FILE_LOCAL ]; then
 		CONFIG_FILE=$CONFIG_FILE_LOCAL
@@ -61,6 +69,8 @@ system_loop() {
 
 user_loop() {
 	while true; do
+		read_configuration
+
 		if [ -x /usr/bin/flatpak ]; then
 			INSTALLED_FLATPAKS=$( /usr/bin/flatpak list --user | wc -l )
 			if [ $INSTALLED_FLATPAKS -gt 0 ]; then
