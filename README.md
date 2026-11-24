@@ -64,7 +64,7 @@ scripts to `/etc/cron.daily`, so it is run once a day.
 
 ## Configuration
 
-The salix-update-notifier daemon will check every hour by default for
+The salix-update-notifier daemon will check every 2 hours by default for
 package updates. You can change that interval systemwide by editing the
 `interval` line in file `/etc/salix-update-notifier.conf`.
 
