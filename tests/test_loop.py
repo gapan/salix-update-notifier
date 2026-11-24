@@ -2,8 +2,10 @@
 
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 import support
@@ -62,6 +64,7 @@ done
                 values[key] = value
             results.append(values)
         proc.wait()
+        proc.stdout.close()
         return results
 
     def test_defaults(self):
@@ -108,6 +111,110 @@ done
             lambda: self.write(self.global_conf, "notification=false\n"))
         self.assertEqual(first["NOTIFY_SEND"], "/usr/bin/notify-send")
         self.assertEqual(second["NOTIFY_SEND"], "true")
+
+
+class PauseTests(unittest.TestCase):
+
+    def run_pause(self, interval, default):
+        script = support.shell_functions(support.LOOP_SCRIPT, "pause")
+        script += "\nSECONDS=0; pause %s %s; echo $SECONDS\n" % (interval,
+                                                                default)
+        return subprocess.run(["bash", "-c", script], capture_output=True,
+                              text=True, timeout=10)
+
+    def test_valid_interval(self):
+        result = self.run_pause("1", "5")
+        self.assertEqual(result.stdout, "1\n")
+        self.assertEqual(result.stderr, "")
+
+    def test_invalid_interval_falls_back_to_the_default(self):
+        result = self.run_pause("soon", "1")
+        self.assertEqual(result.stdout, "1\n")
+        self.assertEqual(result.stderr, "")
+
+
+def descendants(pid):
+    """PIDs of every process below pid, with their command lines."""
+    out = subprocess.run(["ps", "-eo", "pid=,ppid=,args="],
+                         capture_output=True, text=True).stdout
+    children = {}
+    for line in out.splitlines():
+        child, parent, args = line.split(None, 2)
+        children.setdefault(int(parent), []).append((int(child), args))
+    found, todo = {}, [pid]
+    while todo:
+        for child, args in children.get(todo.pop(), []):
+            found[child] = args
+            todo.append(child)
+    return found
+
+
+class RestartTests(unittest.TestCase):
+    """
+    Runs a copy of the loop with its absolute paths pointed at stubs: a check
+    that always finds updates and a tray icon that just sleeps.
+    """
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = tmp.name
+        os.makedirs(os.path.join(d, ".config"))
+        self.write(os.path.join(d, ".config", "salix-update-notifier"),
+                   "initial-interval=1s\ninterval=1h\nuser-interval=1h\n")
+        self.write(os.path.join(d, "check"), "#!/bin/sh\nexit 0\n", 0o755)
+        self.write(os.path.join(d, "tray"), "#!/bin/sh\nexec sleep 1001\n",
+                   0o755)
+        with open(support.LOOP_SCRIPT) as f:
+            loop = f.read()
+        loop = loop.replace(
+            "/usr/libexec/salix-update-notifier-check-for-updates",
+            os.path.join(d, "check"))
+        loop = loop.replace("/usr/libexec/salix-update-notifier-tray-icon",
+                            os.path.join(d, "tray"))
+        loop = loop.replace("/usr/bin/flatpak", os.path.join(d, "no-flatpak"))
+        self.loop = os.path.join(d, "loop")
+        self.write(self.loop, loop)
+        env = dict(os.environ, HOME=d)
+        # Own session, so that whatever happens the cleanup can kill it all.
+        self.proc = subprocess.Popen(["/bin/bash", self.loop], env=env,
+                                     start_new_session=True,
+                                     stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL)
+        self.addCleanup(self.kill_session)
+
+    def kill_session(self):
+        try:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        self.proc.wait()
+
+    def write(self, path, text, mode=0o644):
+        with open(path, "w") as f:
+            f.write(text)
+        os.chmod(path, mode)
+
+    def test_stopping_the_loop_leaves_nothing_behind(self):
+        # Wait for the tray icon stub, and for the user loop to be sleeping.
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            running = descendants(self.proc.pid)
+            commands = list(running.values())
+            if "sleep 1001" in commands and "sleep 1h" in commands:
+                break
+            time.sleep(0.1)
+        else:
+            self.fail("the loop did not get going: %r" % running)
+
+        # This is what salix-update-notifier does.
+        subprocess.run(["pkill", "--full", "--uid", str(os.getuid()),
+                        "/bin/bash " + self.loop])
+        self.proc.wait(timeout=5)
+        time.sleep(0.5)
+        left = {pid: args for pid, args in running.items()
+                if os.path.exists("/proc/%d" % pid)}
+        self.assertEqual(left, {})
 
 
 if __name__ == "__main__":

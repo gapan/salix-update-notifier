@@ -50,24 +50,47 @@ read_configuration() {
 	[ -z $USER_INTERVAL ] && USER_INTERVAL=$DEFAULT_USER_INTERVAL
 }
 
+# salix-update-notifier stops a running loop with SIGTERM before it starts a
+# new one. Each shell takes the processes it started down with it, so that a
+# restart does not leave an old tray icon or sleep behind. The update manager
+# runs in the foreground and is left alone: bash only runs the trap once it
+# has finished, so a restart never cuts an update short.
+on_term() {
+	kill $(jobs -p) 2> /dev/null
+	exit 0
+}
+
+# Sleep for $1, or for $2 if $1 is not a valid interval. The sleep runs in
+# the background so that SIGTERM is handled at once, not after the sleep.
+pause() {
+	sleep "$1" 2> /dev/null &
+	wait $! && return
+	sleep "$2" &
+	wait $!
+}
+
 system_loop() {
+	trap on_term TERM
 	# Main loop
 	while true; do
 		read_configuration
 
 		if /usr/libexec/salix-update-notifier-check-for-updates
 		then
-			$NOTIFY_SEND -i salix-update-notifier "$NOTIFY_SEND_TEXT" \
-			& /usr/libexec/salix-update-notifier-tray-icon \
-			&& pkexec /usr/bin/salix-update-manager
+			$NOTIFY_SEND -i salix-update-notifier "$NOTIFY_SEND_TEXT" &
+			/usr/libexec/salix-update-notifier-tray-icon &
+			if wait $!; then
+				pkexec /usr/bin/salix-update-manager
+			fi
 		fi
 
 		# Wait until checking for updates again
-		sleep $INTERVAL 2> /dev/null || sleep $DEFAULT_INTERVAL
+		pause $INTERVAL $DEFAULT_INTERVAL
 	done
 }
 
 user_loop() {
+	trap on_term TERM
 	while true; do
 		read_configuration
 
@@ -79,14 +102,16 @@ user_loop() {
 					grep -q "Nothing to do."
 				retval=$?
 				if [ $retval -ne 0 ]; then
-					$NOTIFY_SEND -i salix-update-notifier "$NOTIFY_SEND_TEXT" \
-					& /usr/libexec/salix-update-notifier-tray-icon \
-					&& /usr/bin/salix-update-manager
+					$NOTIFY_SEND -i salix-update-notifier "$NOTIFY_SEND_TEXT" &
+					/usr/libexec/salix-update-notifier-tray-icon &
+					if wait $!; then
+						/usr/bin/salix-update-manager
+					fi
 				fi
 			fi
 		fi
 		# Wait until checking for updates again
-		sleep $USER_INTERVAL 2> /dev/null || sleep $DEFAULT_USER_INTERVAL
+		pause $USER_INTERVAL $DEFAULT_USER_INTERVAL
 	done
 }
 
@@ -100,9 +125,11 @@ export TEXTDOMAIN="salix-update-notifier"
 export TEXTDOMAINDIR="/usr/share/locale"
 . gettext.sh
 
+trap on_term TERM
+
 # Wait before running for the first time
 read_configuration
-sleep $INITIAL_INTERVAL 2> /dev/null || sleep $DEFAULT_INITIAL_INTERVAL
+pause $INITIAL_INTERVAL $DEFAULT_INITIAL_INTERVAL
 
 # the text to show in the notification
 NOTIFY_SEND_TEXT="`eval_gettext 'Package updates are available.'`"
@@ -110,7 +137,7 @@ NOTIFY_SEND_TEXT="`eval_gettext 'Package updates are available.'`"
 system_loop &
 # Now sleep a little bit more so that notifications don't come up at exactly
 # the same time and then start the user loop
-sleep $INITIAL_INTERVAL 2> /dev/null || sleep $DEFAULT_INITIAL_INTERVAL
+pause $INITIAL_INTERVAL $DEFAULT_INITIAL_INTERVAL
 user_loop &
 
-sleep infinity
+wait
