@@ -12,6 +12,7 @@ import argparse
 import logging
 import pwd
 import os
+import sys
 import gzip
 import xml.etree.ElementTree as ET
 
@@ -1139,6 +1140,27 @@ class SalixUpdateManager:
         self.populate_updates_task.daemon = True
         self.populate_updates_task.start()
 
+def check_flatpak(installation):
+    """
+    For the notifier loops: whether the given flatpak installation ("system"
+    or "user") has anything to update, install or remove. Uses the same
+    listing as the window, so a tray icon never leads to "no updates".
+
+    Returns the exit status: 0 if there is something to do, 1 if there is
+    nothing, 2 if the updates could not be read.
+    """
+    global FLATPAK_INSTALLATION
+    FLATPAK_INSTALLATION = "--" + installation
+    try:
+        upgrades = _get_flatpak_upgrades()
+    except Exception as e:
+        print("salix-update-manager: could not read the %s flatpak updates: %s"
+              % (installation, e), file=sys.stderr)
+        return 2
+    logger.debug("%d %s flatpak operations pending", len(upgrades),
+            installation)
+    return 0 if upgrades else 1
+
 def main(argv=None):
     """Main entry point for Salix Update Manager."""
     parser = argparse.ArgumentParser(
@@ -1148,6 +1170,12 @@ def main(argv=None):
         "--debug",
         action="store_true",
         help="Enable debug output (shows detailed logging in console)."
+    )
+    parser.add_argument(
+        "--check-flatpak",
+        choices=("system", "user"),
+        help="Do not open a window: exit with status 0 if the given flatpak "
+             "installation has updates, 1 if it has none, 2 on errors."
     )
 
     args, unknown_args = parser.parse_known_args(argv)
@@ -1160,9 +1188,12 @@ def main(argv=None):
         )
         logger.debug("Debug mode enabled.")
 
+    if args.check_flatpak:
+        return check_flatpak(args.check_flatpak)
+
     app = SalixUpdateManager()
     app.window.show()
     Gtk.main()
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

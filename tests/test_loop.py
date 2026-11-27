@@ -157,35 +157,51 @@ def descendants(pid):
     return found
 
 
-class RestartTests(unittest.TestCase):
+class ScriptCopyTestCase(unittest.TestCase):
     """
-    Runs a copy of the loop with its absolute paths pointed at stubs: a check
-    that always finds updates and a tray icon that just sleeps.
+    Runs copies of the shell scripts with their absolute paths pointed at
+    stubs. Stubs can append to self.log through $STUB_LOG.
     """
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        d = tmp.name
-        os.makedirs(os.path.join(d, ".config"))
-        self.write(os.path.join(d, ".config", "salix-update-notifier"),
-                   "initial-interval=1s\ninterval=1h\nuser-interval=1h\n")
-        self.write(os.path.join(d, "check"), "#!/bin/sh\nexit 0\n", 0o755)
-        self.write(os.path.join(d, "tray"), "#!/bin/sh\nexec sleep 1001\n",
-                   0o755)
-        with open(support.LOOP_SCRIPT) as f:
-            loop = f.read()
-        loop = loop.replace(
-            "/usr/libexec/salix-update-notifier-check-for-updates",
-            os.path.join(d, "check"))
-        loop = loop.replace("/usr/libexec/salix-update-notifier-tray-icon",
-                            os.path.join(d, "tray"))
-        loop = loop.replace("/usr/bin/flatpak", os.path.join(d, "no-flatpak"))
-        self.loop = os.path.join(d, "loop")
-        self.write(self.loop, loop)
-        env = dict(os.environ, HOME=d)
+        self.dir = tmp.name
+        self.log = os.path.join(self.dir, "stub.log")
+        open(self.log, "w").close()
+        self.env = dict(os.environ, HOME=self.dir, STUB_LOG=self.log)
+
+    def write(self, path, text, mode=0o644):
+        with open(path, "w") as f:
+            f.write(text)
+        os.chmod(path, mode)
+
+    def stub(self, name, body):
+        path = os.path.join(self.dir, name)
+        self.write(path, "#!/bin/sh\n" + body + "\n", 0o755)
+        return path
+
+    def copy_script(self, script, replacements):
+        with open(script) as f:
+            text = f.read()
+        for real, stub in replacements.items():
+            self.assertIn(real, text)
+            text = text.replace(real, stub)
+        path = os.path.join(self.dir, os.path.basename(script))
+        self.write(path, text, 0o755)
+        return path
+
+    def logged(self):
+        with open(self.log) as f:
+            return f.read().splitlines()
+
+    def start_loop(self, replacements, config):
+        os.makedirs(os.path.join(self.dir, ".config"), exist_ok=True)
+        self.write(os.path.join(self.dir, ".config", "salix-update-notifier"),
+                   config)
+        self.loop = self.copy_script(support.LOOP_SCRIPT, replacements)
         # Own session, so that whatever happens the cleanup can kill it all.
-        self.proc = subprocess.Popen(["/bin/bash", self.loop], env=env,
+        self.proc = subprocess.Popen(["/bin/bash", self.loop], env=self.env,
                                      start_new_session=True,
                                      stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL)
@@ -198,10 +214,27 @@ class RestartTests(unittest.TestCase):
             pass
         self.proc.wait()
 
-    def write(self, path, text, mode=0o644):
-        with open(path, "w") as f:
-            f.write(text)
-        os.chmod(path, mode)
+    def wait_for_log(self, line, timeout=10):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if line in self.logged():
+                return
+            time.sleep(0.1)
+        self.fail("%r never logged: %r" % (line, self.logged()))
+
+
+class RestartTests(ScriptCopyTestCase):
+    """A check that always finds updates and a tray icon that just sleeps."""
+
+    def setUp(self):
+        super().setUp()
+        self.start_loop({
+            "/usr/libexec/salix-update-notifier-check-for-updates":
+                self.stub("check", "exit 0"),
+            "/usr/libexec/salix-update-notifier-tray-icon":
+                self.stub("tray", "exec sleep 1001"),
+            "/usr/bin/flatpak": os.path.join(self.dir, "no-flatpak"),
+        }, "initial-interval=1s\ninterval=1h\nuser-interval=1h\n")
 
     def test_stopping_the_loop_leaves_nothing_behind(self):
         # Wait for the tray icon stub, and for the user loop to be sleeping.
@@ -223,6 +256,80 @@ class RestartTests(unittest.TestCase):
         left = {pid: args for pid, args in running.items()
                 if os.path.exists("/proc/%d" % pid)}
         self.assertEqual(left, {})
+
+
+
+class UserLoopTests(ScriptCopyTestCase):
+    """The user loop asks salix-update-manager --check-flatpak=user."""
+
+    def start(self, check_status):
+        self.env["CHECK_STATUS"] = str(check_status)
+        self.start_loop({
+            "/usr/libexec/salix-update-notifier-check-for-updates":
+                self.stub("check", "exit 1"),
+            "/usr/libexec/salix-update-notifier-tray-icon":
+                self.stub("tray", 'echo tray >> "$STUB_LOG"; exec sleep 1001'),
+            "/usr/bin/flatpak": self.stub("flatpak", """
+case "$1" in
+    list) echo org.example.App ;;
+esac
+exit 0"""),
+            "/usr/bin/salix-update-manager": self.stub("manager", """
+echo "manager $*" >> "$STUB_LOG"
+[ "$1" = --check-flatpak=user ] && exit $CHECK_STATUS
+exit 0"""),
+        }, "initial-interval=1s\ninterval=1h\nuser-interval=1h\n")
+
+    def test_no_user_flatpak_updates(self):
+        self.start(1)
+        self.wait_for_log("manager --check-flatpak=user")
+        time.sleep(1)
+        self.assertNotIn("tray", self.logged())
+
+    def test_user_flatpak_updates(self):
+        self.start(0)
+        self.wait_for_log("tray")
+
+    def test_errors_reading_the_updates_show_no_icon(self):
+        self.start(2)
+        self.wait_for_log("manager --check-flatpak=user")
+        time.sleep(1)
+        self.assertNotIn("tray", self.logged())
+
+
+class CheckForUpdatesTests(ScriptCopyTestCase):
+    """salix-update-notifier-check-for-updates, used by the system loop."""
+
+    def run_check(self, slapt_get_updates, manager_status, flatpak=True):
+        need = 'echo "Need to get 1.0kB/1.0kB of archives."' \
+            if slapt_get_updates else "echo Done"
+        script = self.copy_script(support.CHECK_SCRIPT, {
+            "/usr/sbin/slapt-get": self.stub("slapt-get", need),
+            "/usr/bin/flatpak": self.stub("flatpak", "exit 0") if flatpak
+                else os.path.join(self.dir, "no-flatpak"),
+            "/usr/bin/salix-update-manager": self.stub("manager",
+                'echo "manager $*" >> "$STUB_LOG"; exit %d' % manager_status),
+        })
+        return subprocess.run([script], env=self.env, timeout=10).returncode
+
+    def test_package_updates(self):
+        self.assertEqual(self.run_check(True, 1), 0)
+        # no need to look at flatpak then
+        self.assertEqual(self.logged(), [])
+
+    def test_system_flatpak_updates(self):
+        self.assertEqual(self.run_check(False, 0), 0)
+        self.assertEqual(self.logged(), ["manager --check-flatpak=system"])
+
+    def test_nothing_to_update(self):
+        self.assertEqual(self.run_check(False, 1), 1)
+
+    def test_errors_reading_the_flatpak_updates(self):
+        self.assertEqual(self.run_check(False, 2), 1)
+
+    def test_without_flatpak(self):
+        self.assertEqual(self.run_check(False, 0, flatpak=False), 1)
+        self.assertEqual(self.logged(), [])
 
 
 if __name__ == "__main__":

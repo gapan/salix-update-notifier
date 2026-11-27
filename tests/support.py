@@ -39,6 +39,7 @@ def fixture(name):
 
 
 LOOP_SCRIPT = os.path.join(SRC_DIR, "salix-update-notifier-loop")
+CHECK_SCRIPT = os.path.join(SRC_DIR, "salix-update-notifier-check-for-updates")
 
 
 def shell_functions(path, *names):
