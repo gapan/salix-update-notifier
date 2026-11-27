@@ -1,17 +1,13 @@
 """
-Tests for listing flatpak updates through libflatpak. The installation and
-the transaction are stand-ins, so nothing here talks to a real flatpak
-installation or the network; the appstream data is a small file written for
-each test.
+Tests for listing and applying flatpak updates through libflatpak, with the
+stand-ins from flatpak_fakes.
 """
 
-import gzip
-import os
-import tempfile
 import unittest
 from unittest import mock
 
 import support
+from flatpak_fakes import FakeFlatpak, FakeOperation, FakeRef, flatpak_error
 
 m = support.load_manager()
 
@@ -19,199 +15,16 @@ if m.Flatpak is not None:
     from gi.repository import Flatpak, GLib
     OP = Flatpak.TransactionOperationType
 
-APPSTREAM = """<?xml version="1.0" encoding="UTF-8"?>
-<components version="0.8" origin="flathub">
-  <component type="desktop-application">
-    <id>org.gimp.GIMP</id>
-    <name xml:lang="ar">برنامج جنو لمعالجة الصور</name>
-    <name>GNU Image Manipulation Program</name>
-    <bundle type="flatpak">app/org.gimp.GIMP/x86_64/stable</bundle>
-    <releases>
-      <release version="3.0.6" timestamp="1700000000"/>
-      <release version="3.0.8" timestamp="1760000000"/>
-      <release version="3.0.7" timestamp="1730000000"/>
-    </releases>
-  </component>
-  <component type="runtime">
-    <id>org.kde.Platform</id>
-    <name>KDE Application Platform</name>
-    <bundle type="flatpak">runtime/org.kde.Platform/x86_64/6.10</bundle>
-  </component>
-  <component type="desktop-application">
-    <id>org.example.NoBundle</id>
-    <name>Not a flatpak</name>
-  </component>
-</components>
-"""
-
-
-def flatpak_error(code, message="error"):
-    return GLib.Error.new_literal(Flatpak.error_quark(), message, code)
-
-
-class FakeRef:
-    """Stands in for Flatpak.InstalledRef."""
-
-    def __init__(self, ref, version=""):
-        self.ref = ref
-        self.version = version
-
-    def format_ref(self):
-        return self.ref
-
-    def get_appdata_version(self):
-        return self.version
-
-
-class FakeOperation:
-    """Stands in for Flatpak.TransactionOperation."""
-
-    def __init__(self, ref, kind, remote="flathub"):
-        self.ref = ref
-        self.kind = kind
-        self.remote = remote
-
-    def get_ref(self):
-        return self.ref
-
-    def get_operation_type(self):
-        return self.kind
-
-    def get_remote(self):
-        return self.remote
-
-
-class FakeTransaction:
-    """
-    Stands in for Flatpak.Transaction. run() emits the signals the test asked
-    for, then "ready", and like the real one fails with ABORTED when the
-    "ready" handler returns False. An end-of-life handler that returns True
-    drops that ref's operation from the plan, as libflatpak skips it.
-    """
-
-    def __init__(self, test):
-        self.test = test
-        self.handlers = {}
-        self.added = []
-        self.rebases = []
-        self.include_unused = False
-        self.plan = list(test.plan)
-        self.returned = {}
-
-    def connect(self, signal, handler):
-        self.handlers[signal] = handler
-
-    def set_include_unused_uninstall_ops(self, value):
-        self.include_unused = value
-
-    def add_update(self, ref, subpaths, commit):
-        if ref in self.test.add_update_errors:
-            raise self.test.add_update_errors[ref]
-        self.added.append(ref)
-
-    def add_rebase_and_uninstall(self, remote, ref, previous_ref, subpaths,
-                                 previous_ids):
-        self.rebases.append((remote, ref, previous_ref, subpaths,
-                             previous_ids))
-
-    def get_operations(self):
-        return list(self.plan)
-
-    def run(self, cancellable):
-        if self.test.run_error is not None:
-            raise self.test.run_error
-        for args in self.test.end_of_life:
-            skip = self.handlers["end-of-lifed-with-rebase"](self, *args)
-            self.returned.setdefault("end-of-lifed-with-rebase", []).append(skip)
-            if skip:
-                self.plan = [op for op in self.plan if op.ref != args[1]]
-        for args in self.test.choose_remote:
-            self.returned["choose-remote-for-ref"] = \
-                self.handlers["choose-remote-for-ref"](self, *args)
-        for args in self.test.new_remote:
-            self.returned["add-new-remote"] = \
-                self.handlers["add-new-remote"](self, *args)
-        if not self.plan:
-            return True
-        if not self.handlers["ready"](self):
-            raise flatpak_error(Flatpak.Error.ABORTED, "Aborted by user")
-        return True
-
-
-class FakeRemote:
-    def __init__(self, directory):
-        self.directory = directory
-
-    def get_appstream_dir(self, arch):
-        return mock.Mock(get_path=mock.Mock(return_value=self.directory))
-
-
-class FakeInstallation:
-    """Stands in for Flatpak.Installation."""
-
-    def __init__(self, test):
-        self.test = test
-
-    def list_installed_refs(self, cancellable):
-        return list(self.test.installed)
-
-    def get_remote_by_name(self, name, cancellable):
-        if name not in self.test.remotes:
-            raise flatpak_error(Flatpak.Error.REMOTE_NOT_FOUND,
-                                "Remote '%s' not found" % name)
-        return FakeRemote(self.test.remotes[name])
-
 
 @unittest.skipIf(m.Flatpak is None, "needs the Flatpak-1.0 typelib")
-class FlatpakTestCase(unittest.TestCase):
+class FlatpakTestCase(FakeFlatpak, unittest.TestCase):
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        flathub = os.path.join(tmp.name, "flathub")
-        os.makedirs(flathub)
-        with gzip.open(os.path.join(flathub, "appstream.xml.gz"), "wt",
-                       encoding="utf-8") as f:
-            f.write(APPSTREAM)
-        empty = os.path.join(tmp.name, "empty")
-        os.makedirs(empty)
-        self.remotes = {"flathub": flathub, "empty": empty}
-
-        self.installed = [
-            FakeRef("app/org.gimp.GIMP/x86_64/stable", "3.0.7"),
-            FakeRef("runtime/org.kde.Platform/x86_64/6.10"),
-            FakeRef("runtime/org.kde.Platform/x86_64/6.8"),
-        ]
-        self.plan = []
-        self.add_update_errors = {}
-        self.run_error = None
-        self.end_of_life = []
-        self.choose_remote = []
-        self.new_remote = []
-        self.transactions = []
-
-        def new_transaction(installation, cancellable):
-            transaction = FakeTransaction(self)
-            self.transactions.append(transaction)
-            return transaction
-
-        for patcher in (
-            mock.patch.object(m, "_flatpak_installation",
-                              return_value=FakeInstallation(self)),
-            mock.patch.object(m.Flatpak.Transaction, "new_for_installation",
-                              side_effect=new_transaction),
-        ):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        self.set_up_fake_flatpak()
 
     def upgrades(self):
         return {(u["flatpak_id"], u["branch"]): u
                 for u in m._get_flatpak_upgrades()}
-
-    @property
-    def transaction(self):
-        [transaction] = self.transactions
-        return transaction
 
 
 class TransactionTests(FlatpakTestCase):
@@ -376,6 +189,109 @@ class MissingLibraryTests(unittest.TestCase):
         with mock.patch.object(m, "Flatpak", None), \
              self.assertRaisesRegex(RuntimeError, "libflatpak"):
             m._get_flatpak_upgrades()
+
+
+
+class RunTests(FlatpakTestCase):
+    """_run_flatpak_transaction, as "flatpak --noninteractive" runs."""
+
+    gimp = "app/org.gimp.GIMP/x86_64/stable"
+    kde = "runtime/org.kde.Platform/x86_64/6.10"
+
+    def setUp(self):
+        super().setUp()
+        self.plan = [FakeOperation(self.gimp, OP.UPDATE),
+                     FakeOperation(self.kde, OP.UPDATE)]
+
+    def run_update(self):
+        started, fractions = [], []
+        transaction = m._new_flatpak_transaction(m._flatpak_installation(),
+                                                 listing=False)
+        result = m._run_flatpak_transaction(
+            transaction, lambda op: started.append(op.get_ref()),
+            fractions.append)
+        return result, started, fractions
+
+    def test_success(self):
+        result, started, fractions = self.run_update()
+        self.assertIsNone(result)
+        self.assertEqual(started, [self.gimp, self.kde])
+        self.assertEqual(self.transaction.performed, [self.gimp, self.kde])
+        self.assertEqual(fractions, sorted(fractions))
+        self.assertEqual(fractions[-1], 1)
+        self.assertIn(0.5, fractions)
+
+    def test_skipped_operation_carries_on(self):
+        self.op_errors[self.gimp] = (flatpak_error(Flatpak.Error.SKIPPED), 0)
+        result, _, fractions = self.run_update()
+        self.assertIsNone(result)
+        self.assertEqual(self.transaction.performed, [self.kde])
+        self.assertEqual(fractions[-1], 1)
+
+    def test_non_fatal_error_carries_on(self):
+        self.op_errors[self.gimp] = (
+            flatpak_error(Flatpak.Error.NOT_INSTALLED, "not installed"),
+            m.FLATPAK_ERROR_DETAILS_NON_FATAL)
+        result, _, _ = self.run_update()
+        self.assertIsNone(result)
+        self.assertEqual(self.transaction.performed, [self.kde])
+
+    def test_fatal_error_stops_the_run(self):
+        self.op_errors[self.gimp] = (
+            flatpak_error(Flatpak.Error.OUT_OF_SPACE, "No space left"), 0)
+        result, _, _ = self.run_update()
+        self.assertEqual(result, "org.gimp.GIMP: No space left")
+        self.assertEqual(self.transaction.performed, [])
+
+    def test_error_outside_any_operation(self):
+        self.run_error = flatpak_error(Flatpak.Error.REMOTE_NOT_FOUND,
+                                       "Remote 'flathub' not found")
+        result, _, _ = self.run_update()
+        self.assertEqual(result, "Remote 'flathub' not found")
+
+    def test_failed_end_of_life_replacement_fails_the_run(self):
+        old = "app/org.example.Old/x86_64/stable"
+        self.plan = [FakeOperation(old, OP.UPDATE)]
+        self.end_of_life = [("flathub", old, "use New",
+                             "app/org.example.New/x86_64/stable", [])]
+        self.rebase_error = flatpak_error(Flatpak.Error.REF_NOT_FOUND,
+                                          "No such ref")
+        result, _, _ = self.run_update()
+        # the update of the old ref goes ahead, as flatpak does it
+        self.assertEqual(self.transaction.performed, [old])
+        self.assertEqual(result, "org.example.Old: No such ref")
+
+    def test_empty_transaction_is_not_run(self):
+        self.installed = []
+        result, _, _ = self.run_update()
+        self.assertIsNone(result)
+        self.assertFalse(self.transaction.ran)
+
+    def test_new_remotes_are_added_when_running(self):
+        # unlike the listing: "flatpak update --noninteractive" adds them
+        self.new_remote = [(0, self.gimp, "example",
+                            "https://example.org/repo")]
+        self.run_update()
+        self.assertTrue(self.transaction.returned["add-new-remote"])
+
+    def test_answers_the_same_questions_as_the_listing(self):
+        self.choose_remote = [(self.gimp, "runtime/org.example.Platform/x86_64/1",
+                               ["flathub", "example"])]
+        self.run_update()
+        self.assertEqual(self.transaction.returned["choose-remote-for-ref"], 0)
+        self.assertTrue(self.transaction.include_unused)
+
+
+@unittest.skipIf(m.Flatpak is None, "needs the Flatpak-1.0 typelib")
+class NonFatalFlagTests(unittest.TestCase):
+
+    def test_python_name_of_the_non_fatal_flag(self):
+        # If this fails, GObject introspection now names the flag properly
+        # and FLATPAK_ERROR_DETAILS_NON_FATAL could use that name.
+        self.assertEqual([n for n in dir(Flatpak.TransactionErrorDetails)
+                          if n.isupper()], ["FATAL"])
+        self.assertEqual(int(Flatpak.TransactionErrorDetails.FATAL),
+                         m.FLATPAK_ERROR_DETAILS_NON_FATAL)
 
 
 if __name__ == "__main__":

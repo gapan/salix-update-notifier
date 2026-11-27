@@ -15,6 +15,10 @@ HAVE_DISPLAY = bool(os.environ.get("DISPLAY") or
 
 m = support.load_manager()
 from gi.repository import GLib
+from flatpak_fakes import FakeFlatpak, FakeOperation, FakeRef, flatpak_error
+if m.Flatpak is not None:
+    from gi.repository import Flatpak
+    OP = Flatpak.TransactionOperationType
 
 POPULATE_UPDATES_LIST = m.SalixUpdateManager._populate_updates_list
 
@@ -152,9 +156,10 @@ class PerformUpdatesTests(GuiTestCase):
 
     def test_removals_are_not_counted_as_steps(self):
         steps = self.run_updates([flatpak("org.a.A"), flatpak("org.b.B", "r")])
-        # 1 flatpak: download + install, plus the 2 tidying-up steps
+        # 1 flatpak: download + install, plus the 2 tidying-up steps; the
+        # download moves the bar from step 0 to step 1 of 4
         args = steps["_perform_updates_download_flatpaks"].call_args[0]
-        self.assertEqual(args, (0, 4))
+        self.assertEqual(args, (0, 1, 4))
 
 
 class SummaryTests(GuiTestCase):
@@ -240,6 +245,97 @@ class ErrorTests(GuiTestCase):
         self.assertFalse(self.app.window.get_visible())
         self.app.updates_task_running = False
         self.assertFalse(self.app.on_window_delete_event(self.app.window, None))
+
+
+
+class FlatpakStepTests(FakeFlatpak, GuiTestCase):
+    """The flatpak steps of a run, against the libflatpak stand-ins."""
+
+    gimp = "app/org.gimp.GIMP/x86_64/stable"
+    kde = "runtime/org.kde.Platform/x86_64/6.10"
+    old_kde = "runtime/org.kde.Platform/x86_64/6.8"
+
+    def setUp(self):
+        super().setUp()
+        self.set_up_fake_flatpak()
+        self.plan = [FakeOperation(self.gimp, OP.UPDATE),
+                     FakeOperation(self.kde, OP.UPDATE)]
+
+    def drain(self):
+        context = GLib.MainContext.default()
+        while context.pending():
+            context.iteration(False)
+
+    def test_download(self):
+        self.assertTrue(self.app._perform_updates_download_flatpaks(0, 2, 4))
+        self.drain()
+        self.assertTrue(self.transaction.no_deploy)
+        self.assertFalse(self.transaction.no_pull)
+        self.assertEqual(self.app.label_upgrade.get_text(),
+                         "Downloading org.kde.Platform")
+        # the download's share of the bar is steps 0 to 2 of 4
+        self.assertAlmostEqual(self.app.progressbar_pct.get_fraction(), 0.5)
+
+    def test_install(self):
+        self.plan.append(FakeOperation(self.old_kde, OP.UNINSTALL))
+        self.assertTrue(self.app._perform_updates_install_flatpaks(2, 4, 6))
+        self.drain()
+        self.assertTrue(self.transaction.no_pull)
+        self.assertFalse(self.transaction.no_deploy)
+        self.assertEqual(self.app.label_upgrade.get_text(),
+                         "Removing unused flatpaks")
+        self.assertAlmostEqual(self.app.progressbar_pct.get_fraction(), 4 / 6)
+
+    def test_failure_stops_the_run(self):
+        self.op_errors[self.gimp] = (
+            flatpak_error(Flatpak.Error.OUT_OF_SPACE, "No space left"), 0)
+        self.assertFalse(self.app._perform_updates_download_flatpaks(0, 2, 4))
+        self.drain()
+        self.assertTrue(self.app.updates_failed)
+        self.assertTrue(self.app.dialog_error.get_visible())
+        text = self.app.label_error.get_text()
+        self.assertTrue(text.startswith("Flatpak download failed."), text)
+        self.assertTrue(text.endswith("\n\norg.gimp.GIMP: No space left"), text)
+
+    def test_remove_unused(self):
+        self.unused = [FakeRef(self.old_kde)]
+        self.plan = [FakeOperation(self.old_kde, OP.UNINSTALL)]
+        self.app._perform_updates_remove_unused_flatpaks(4, 6)
+        self.drain()
+        self.assertEqual(self.transaction.uninstalls, [self.old_kde])
+        self.assertEqual(self.transaction.performed, [self.old_kde])
+        self.assertFalse(self.app.dialog_error.get_visible())
+
+    def test_nothing_unused(self):
+        self.app._perform_updates_remove_unused_flatpaks(4, 6)
+        self.assertEqual(self.transactions, [])
+
+    def test_remove_unused_failure_does_not_fail_the_run(self):
+        self.unused = [FakeRef(self.old_kde)]
+        self.plan = [FakeOperation(self.old_kde, OP.UNINSTALL)]
+        self.op_errors[self.old_kde] = (
+            flatpak_error(Flatpak.Error.RUNTIME_USED, "Runtime in use"), 0)
+        self.app._perform_updates_remove_unused_flatpaks(4, 6)
+        self.drain()
+        self.assertFalse(self.app.updates_failed)
+        self.assertIn("org.kde.Platform: Runtime in use",
+                      self.app.label_error.get_text())
+
+    def test_update_rest(self):
+        self.app._perform_updates_update_rest_of_flatpaks(5, 6)
+        self.drain()
+        self.assertFalse(self.transaction.no_pull)
+        self.assertFalse(self.transaction.no_deploy)
+        self.assertEqual(self.transaction.performed, [self.gimp, self.kde])
+
+    def test_update_rest_failure_does_not_fail_the_run(self):
+        self.run_error = flatpak_error(Flatpak.Error.REMOTE_NOT_FOUND,
+                                       "Remote 'flathub' not found")
+        self.app._perform_updates_update_rest_of_flatpaks(5, 6)
+        self.drain()
+        self.assertFalse(self.app.updates_failed)
+        self.assertIn("Finalizing flatpak updates failed.",
+                      self.app.label_error.get_text())
 
 
 if __name__ == "__main__":

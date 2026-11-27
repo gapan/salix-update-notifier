@@ -227,12 +227,18 @@ def _get_slapt_get_upgrades():
 #
 # flatpak logic
 #
-# The list of flatpak updates comes from libflatpak: a transaction is set up
-# the way "flatpak update" sets it up (app/flatpak-builtins-update.c in the
-# flatpak source), and aborted at its "ready" signal, once it knows every
-# operation it would carry out but before anything is downloaded.
+# Everything flatpak goes through libflatpak, the library the flatpak command
+# is built on. The list of updates comes from a transaction set up the way
+# "flatpak update" sets it up, aborted at its "ready" signal, once it knows
+# every operation it would carry out but before anything is downloaded. The
+# updates are applied by running the same kind of transaction.
 #
 XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
+# FLATPAK_TRANSACTION_ERROR_DETAILS_NON_FATAL. It is the only member of its
+# enum, so GObject introspection strips "NON_" with the rest of the common
+# prefix and Python calls it Flatpak.TransactionErrorDetails.FATAL, which
+# reads as the opposite of what it means. Use the value instead.
+FLATPAK_ERROR_DETAILS_NON_FATAL = 1 << 0
 
 def _flatpak_installation():
     if FLATPAK_INSTALLATION == "--system":
@@ -251,37 +257,45 @@ def _flatpak_action(operation):
 def _on_flatpak_end_of_life(transaction, remote, ref, reason, rebased_to_ref,
                             previous_ids):
     """
-    Returns whether to skip the update of an end-of-life ref. As
-    "flatpak update -y" does: when there is a replacement, add it, together
-    with the removal of the old ref, and skip the update; otherwise keep the
-    update.
+    Returns whether to skip the update of an end-of-life ref. As "flatpak
+    update" does: when there is a replacement, add it, together with the
+    removal of the old ref, and skip the update; otherwise keep the update.
     """
     if not (rebased_to_ref and remote):
         return False
-    transaction.add_rebase_and_uninstall(remote, rebased_to_ref, ref, None,
-                                         previous_ids)
+    try:
+        transaction.add_rebase_and_uninstall(remote, rebased_to_ref, ref, None,
+                                             previous_ids)
+    except GLib.Error as e:
+        # flatpak keeps the update then, but counts the run as failed
+        _flatpak_failures(transaction).append(
+                "%s: %s" % (ref.split("/")[1], e.message))
+        return False
     return True
 
-def _get_flatpak_operations(installation):
-    """The operations "flatpak update" would carry out, in that order."""
+def _flatpak_failures(transaction):
+    """Fatal errors seen while running a transaction, as text."""
+    if not hasattr(transaction, "salix_failures"):
+        transaction.salix_failures = []
+    return transaction.salix_failures
+
+def _new_flatpak_transaction(installation, listing):
+    """
+    A transaction that updates everything installed, set up the way "flatpak
+    update --noninteractive -y" does it (app/flatpak-builtins-update.c and
+    app/flatpak-quiet-transaction.c in the flatpak source): it also removes
+    unused end-of-life runtimes, takes the first remote that has a needed
+    runtime, and takes the replacement of an end-of-life ref. New remotes
+    are added only when the transaction is really run (listing=False):
+    listing must not change the configuration.
+    """
     transaction = Flatpak.Transaction.new_for_installation(installation, None)
-    # Like "flatpak update" with no arguments, also remove unused end-of-life
-    # runtimes.
     transaction.set_include_unused_uninstall_ops(True)
-    # Answer the questions the way "flatpak update -y" does, except that
-    # adding a new remote is declined: listing must not change the
-    # configuration.
     transaction.connect("choose-remote-for-ref",
             lambda t, for_ref, runtime_ref, remotes: 0)
     transaction.connect("end-of-lifed-with-rebase", _on_flatpak_end_of_life)
     transaction.connect("add-new-remote",
-            lambda t, reason, from_id, name, url: False)
-    operations = []
-    def on_ready(t):
-        operations.extend(t.get_operations())
-        return False # abort, only the list was wanted
-    transaction.connect("ready", on_ready)
-
+            lambda t, reason, from_id, name, url: not listing)
     for ref in installation.list_installed_refs(None):
         try:
             transaction.add_update(ref.format_ref(), None, None)
@@ -291,6 +305,70 @@ def _get_flatpak_operations(installation):
                     Flatpak.Error.REMOTE_NOT_FOUND):
                 raise
             logger.debug("skipping %s: %s", ref.format_ref(), e.message)
+    return transaction
+
+def _run_flatpak_transaction(transaction, on_operation=None, on_progress=None):
+    """
+    Run a transaction the way "flatpak --noninteractive" does: skipped
+    operations and non-fatal errors are only logged, and the first fatal
+    error stops it. on_operation(operation) is called as each operation
+    starts, on_progress(fraction) as the whole transaction moves on, from 0
+    to 1. Returns None on success, or text saying what failed.
+    """
+    state = {"total": 1, "done": 0}
+    failures = _flatpak_failures(transaction)
+
+    def on_ready(t):
+        state["total"] = max(len(t.get_operations()), 1)
+        return True
+
+    def on_new_operation(t, operation, progress):
+        logger.debug("flatpak: starting %s", operation.get_ref())
+        if on_operation is not None:
+            on_operation(operation)
+        if on_progress is not None:
+            progress.connect("changed", lambda p: on_progress(
+                    min((state["done"] + p.get_progress() / 100)
+                        / state["total"], 1)))
+
+    def on_operation_done(t, operation, commit, result):
+        state["done"] += 1
+        if on_progress is not None:
+            on_progress(min(state["done"] / state["total"], 1))
+
+    def on_operation_error(t, operation, error, details):
+        name = operation.get_ref().split("/")[1]
+        if error.matches(Flatpak.error_quark(), Flatpak.Error.SKIPPED):
+            logger.debug("flatpak: %s was skipped", name)
+            state["done"] += 1
+            return True
+        if int(details) & FLATPAK_ERROR_DETAILS_NON_FATAL:
+            logger.warning("flatpak: %s: %s", name, error.message)
+            state["done"] += 1
+            return True
+        failures.append("%s: %s" % (name, error.message))
+        return False
+
+    transaction.connect("ready", on_ready)
+    transaction.connect("new-operation", on_new_operation)
+    transaction.connect("operation-done", on_operation_done)
+    transaction.connect("operation-error", on_operation_error)
+    if transaction.is_empty():
+        return None
+    try:
+        transaction.run(None)
+    except GLib.Error as e:
+        return failures[0] if failures else e.message
+    return failures[0] if failures else None
+
+def _get_flatpak_operations(installation):
+    """The operations "flatpak update" would carry out, in that order."""
+    transaction = _new_flatpak_transaction(installation, listing=True)
+    operations = []
+    def on_ready(t):
+        operations.extend(t.get_operations())
+        return False # abort, only the list was wanted
+    transaction.connect("ready", on_ready)
     try:
         transaction.run(None)
     except GLib.Error as e:
@@ -631,8 +709,8 @@ class SalixUpdateManager:
         except AttributeError: # when flatpak is not installed
             len_flat = 0
             len_flat_removed = 0
-        # Removals are not counted as steps: they download nothing and print
-        # no "Updating" or "Installing" line, so they never move the bar.
+        # Removals are not counted as steps: they download nothing, and each
+        # flatpak phase moves the bar through its own share by itself.
         # steps = (download + install) packages + (download + install) flatpaks
         # + remove unused flatpak runtimes + update any remaining flatpaks
         steps = 2*len_slapt + 2*len_flat + 2
@@ -654,7 +732,8 @@ class SalixUpdateManager:
                     Gtk.IconSize.DIALOG)
             current_step = 2*len_slapt
             max_next_step = 2*len_slapt + len_flat
-            if not self._perform_updates_download_flatpaks(current_step, steps):
+            if not self._perform_updates_download_flatpaks(current_step,
+                    max_next_step, steps):
                 return self._abort_updates()
             GLib.idle_add(self._set_progress, max_next_step / steps)
             # and update the flatpak updates now
@@ -810,125 +889,84 @@ class SalixUpdateManager:
             return False
         return True
 
-    def _perform_updates_download_flatpaks(self, current_step, steps):
+    def _perform_updates_flatpak_phase(self, phase, current_step,
+            max_next_step, steps):
         # This runs in a worker thread: do only blocking I/O & parsing here.
         # All GTK actions should be added with GLib.idle_add
-        # Returns True when the step succeeded, False to stop the whole run.
-        try:
-            env = os.environ.copy()
-            env["LANG"] = "C.utf8"
-            process = subprocess.Popen(
-                [FLATPAK_BIN, "update", FLATPAK_INSTALLATION, "--no-deploy", "--noninteractive", "-y"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                universal_newlines=True,
-                bufsize=1,
-                env=env
-            )
-            parsing_progress = False
-            for line in process.stdout:
-                line = line.strip()
-                logger.debug(line)
-                # "Updating" shows when downloading a flatpak that was
-                # previously installed.
-                # "Installing" shows when a new runtime is installed as a
-                # dependency.
-                if line.startswith("Updating ") or line.startswith("Installing "):
-                    current_step = current_step + 1
-                    current_flatpak_id = line.split(" ")[1].split("/")[1]
-                    GLib.idle_add(self._set_status, _("Downloading %s") %
-                            (current_flatpak_id))
-                    GLib.idle_add(self._set_progress, current_step / steps)
-            process.wait()
-            if process.returncode != 0:
-                label_text = _("Flatpak download failed.") + " "
-                label_text = label_text + _("Please try again or check your network connection and available disk space if the issue persists.")
-                GLib.idle_add(self._show_error, label_text)
-                return False
-        except Exception as e:
-            label_text = _("Exception") + "\n" + _("Flatpak download failed.") + " "
-            label_text = label_text + _("Please try again or check your network connection and available disk space if the issue persists.")
-            label_text = label_text + '\n\n' + str(e)
-            GLib.idle_add(self._show_error, label_text)
-            return False
-        return True
+        # phase is "download" (everything is downloaded first, nothing is
+        # deployed) or "install" (what was downloaded is deployed, nothing
+        # more is downloaded). The bar moves from current_step to
+        # max_next_step. Returns True when the phase succeeded, False to stop
+        # the whole run.
+        if phase == "download":
+            status = _("Downloading %s")
+            failed = _("Flatpak download failed.")
+        else:
+            status = _("Installing %s")
+            failed = _("Flatpak installation failed.")
 
-    def _perform_updates_install_flatpaks(self, current_step, max_next_step, steps):
-        # This runs in a worker thread: do only blocking I/O & parsing here.
-        # All GTK actions should be added with GLib.idle_add
-        # Returns True when the step succeeded, False to stop the whole run.
+        def on_operation(operation):
+            if (operation.get_operation_type()
+                    == Flatpak.TransactionOperationType.UNINSTALL):
+                text = _("Removing unused flatpaks")
+            else:
+                text = status % operation.get_ref().split("/")[1]
+            GLib.idle_add(self._set_status, text)
+
+        def on_progress(fraction):
+            GLib.idle_add(self._set_progress, (current_step
+                    + (max_next_step - current_step) * fraction) / steps)
+
         try:
-            env = os.environ.copy()
-            env["LANG"] = "C.utf8"
-            process = subprocess.Popen(
-                [FLATPAK_BIN, "update", FLATPAK_INSTALLATION, "--no-pull", "--noninteractive", "-y"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                universal_newlines=True,
-                bufsize=1,
-                env=env
-            )
-            parsing_progress = False
-            for line in process.stdout:
-                line = line.strip()
-                logger.debug(line)
-                # "Updating" shows when installing a flatpak that was
-                # previously installed.
-                # "Installing" shows when a new runtime is installed as a
-                # dependency.
-                if line.startswith("Updating ") or line.startswith("Installing "):
-                    # There may be more flatpaks installed that we can tell
-                    # before hand. That includes new flatpaks that are
-                    # installed as dependencies. So instead of counting up by
-                    # 1, we'll count up by 0.5 and we'll also make sure that we
-                    # don't go over the threshold (max_next_step) so
-                    # percentages on the GUI don't freak out and go back.
-                    current_step = current_step + 0.5
-                    if current_step > max_next_step:
-                        current_step = max_next_step
-                    current_flatpak_id = line.split(" ")[1].split("/")[1]
-                    GLib.idle_add(self._set_status, _("Installing %s") % current_flatpak_id)
-                    GLib.idle_add(self._set_progress, current_step / steps)
-            process.wait()
-            if process.returncode != 0:
-                label_text = _("Flatpak installation failed.") + " "
-                label_text = label_text + _("Please try again or check your network connection and available disk space if the issue persists.")
-                GLib.idle_add(self._show_error, label_text)
-                return False
+            installation = _flatpak_installation()
+            transaction = _new_flatpak_transaction(installation, listing=False)
+            if phase == "download":
+                transaction.set_no_deploy(True)
+            else:
+                transaction.set_no_pull(True)
+            failure = _run_flatpak_transaction(transaction, on_operation,
+                    on_progress)
         except Exception as e:
-            label_text = _("Exception") + "\n" + _("Flatpak installation failed.") + " "
-            label_text = label_text + _("Please try again or check your network connection and available disk space if the issue persists.")
-            label_text = label_text + '\n\n' + str(e)
-            GLib.idle_add(self._show_error, label_text)
-            return False
-        return True
+            failure = str(e)
+        if failure is None:
+            return True
+        label_text = failed + " "
+        label_text = label_text + _("Please try again or check your network connection and available disk space if the issue persists.")
+        label_text = label_text + '\n\n' + failure
+        GLib.idle_add(self._show_error, label_text)
+        return False
+
+    def _perform_updates_download_flatpaks(self, current_step, max_next_step,
+            steps):
+        return self._perform_updates_flatpak_phase("download", current_step,
+                max_next_step, steps)
+
+    def _perform_updates_install_flatpaks(self, current_step, max_next_step,
+            steps):
+        return self._perform_updates_flatpak_phase("install", current_step,
+                max_next_step, steps)
 
     def _perform_updates_remove_unused_flatpaks(self, current_step, steps):
         # This runs in a worker thread: do only blocking I/O & parsing here.
         # All GTK actions should be added with GLib.idle_add
         # Tidying up after the updates have already been applied, so a failure
         # here is reported but does not stop the run: no return value.
+        # Removes what "flatpak remove --unused" would.
+        GLib.idle_add(self._set_status, _("Removing unused flatpaks"))
         try:
-            GLib.idle_add(self._set_status, _("Removing unused flatpaks"))
-            env = os.environ.copy()
-            env["LANG"] = "C.utf8"
-            process = subprocess.Popen(
-                [FLATPAK_BIN, "remove", FLATPAK_INSTALLATION, "--unused", "--noninteractive", "-y"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                universal_newlines=True,
-                bufsize=1,
-                env=env
-            )
-            for line in process.stdout:
-                line = line.strip()
-                logger.debug(line)
-            process.wait()
-            if process.returncode != 0:
-                label_text = _("Unused flatpak removal failed.")
-                GLib.idle_add(self._show_error, label_text, False)
+            installation = _flatpak_installation()
+            unused = installation.list_unused_refs(None, None)
+            failure = None
+            if unused:
+                transaction = Flatpak.Transaction.new_for_installation(
+                        installation, None)
+                for ref in unused:
+                    transaction.add_uninstall(ref.format_ref())
+                failure = _run_flatpak_transaction(transaction)
         except Exception as e:
-            label_text = _("Exception") + "\n" + _("Unused flatpak removal failed.") + " "
+            failure = str(e)
+        if failure is not None:
+            label_text = _("Unused flatpak removal failed.") + '\n\n' + failure
             GLib.idle_add(self._show_error, label_text, False)
 
     def _perform_updates_update_rest_of_flatpaks(self, current_step, steps):
@@ -936,27 +974,15 @@ class SalixUpdateManager:
         # All GTK actions should be added with GLib.idle_add
         # Tidying up after the updates have already been applied, so a failure
         # here is reported but does not stop the run: no return value.
+        GLib.idle_add(self._set_status, _("Finalizing updates"))
         try:
-            GLib.idle_add(self._set_status, _("Finalizing updates"))
-            env = os.environ.copy()
-            env["LANG"] = "C.utf8"
-            process = subprocess.Popen(
-                [FLATPAK_BIN, "update", FLATPAK_INSTALLATION, "--noninteractive", "-y"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                universal_newlines=True,
-                bufsize=1,
-                env=env
-            )
-            for line in process.stdout:
-                line = line.strip()
-                logger.debug(line)
-            process.wait()
-            if process.returncode != 0:
-                label_text = _("Finalizing flatpak updates failed.")
-                GLib.idle_add(self._show_error, label_text, False)
+            transaction = _new_flatpak_transaction(_flatpak_installation(),
+                    listing=False)
+            failure = _run_flatpak_transaction(transaction)
         except Exception as e:
-            label_text = _("Exception") + "\n" + _("Finalizing flatpak updates failed.")
+            failure = str(e)
+        if failure is not None:
+            label_text = _("Finalizing flatpak updates failed.") + '\n\n' + failure
             GLib.idle_add(self._show_error, label_text, False)
 
     def _on_updates_parsed(self, slapt_upgrades, flatpak_upgrades):
