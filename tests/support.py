@@ -8,7 +8,8 @@ import sys
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 SRC_DIR = os.path.join(os.path.dirname(TESTS_DIR), "src")
 FIXTURES_DIR = os.path.join(TESTS_DIR, "fixtures")
-FAKE_FLATPAK = os.path.join(TESTS_DIR, "fake-flatpak")
+# Any executable file will do where the code only checks that flatpak exists.
+AN_EXECUTABLE = sys.executable
 
 # The script has no .py extension; keep the loader from leaving a
 # __pycache__ directory behind in src/.

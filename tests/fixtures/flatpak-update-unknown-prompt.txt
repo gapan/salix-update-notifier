@@ -1,8 +1,0 @@
-Looking for updates…
-
-This question is made up, to stand for one the app has no answer for? [a/b/c]: 
-
-        ID                       Branch Op Remote  Download
- 1.     org.example.App          stable u  flathub < 10.0 MB
-
-Proceed with these changes to the system installation? [Y/n]: 

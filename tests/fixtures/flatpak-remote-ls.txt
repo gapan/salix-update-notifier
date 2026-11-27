@@ -1,6 +1,0 @@
-com.github.tchx84.Flatseal	Flatseal	2.4.0	stable
-org.gimp.GIMP	GNU Image Manipulation Program	3.0.8	stable
-org.freedesktop.Platform.GL.default	Mesa	25.3.3	25.08
-org.freedesktop.Platform.GL.default	default		26.08
-org.gnome.Platform	gnome platform		51
-org.kde.Platform	kde platform		6.8

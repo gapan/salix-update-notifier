@@ -71,7 +71,7 @@ class GuiTestCase(unittest.TestCase):
                                return_value=slapt_upgrades), \
              mock.patch.object(m, "_get_flatpak_upgrades",
                                return_value=flatpak_upgrades), \
-             mock.patch.object(m, "FLATPAK_BIN", support.FAKE_FLATPAK):
+             mock.patch.object(m, "FLATPAK_BIN", support.AN_EXECUTABLE):
             POPULATE_UPDATES_LIST(self.app)
         context = GLib.MainContext.default()
         while context.pending():
@@ -141,7 +141,7 @@ class PerformUpdatesTests(GuiTestCase):
                      "_perform_updates_update_rest_of_flatpaks"):
             steps[name] = mock.Mock(return_value=True)
             setattr(self.app, name, steps[name])
-        with mock.patch.object(m, "FLATPAK_BIN", support.FAKE_FLATPAK), \
+        with mock.patch.object(m, "FLATPAK_BIN", support.AN_EXECUTABLE), \
              mock.patch.object(m.os, "geteuid", return_value=1000):
             self.app._perform_updates()
         return steps

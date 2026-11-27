@@ -10,9 +10,10 @@ import threading
 import warnings
 import argparse
 import logging
-import pexpect
 import pwd
 import os
+import gzip
+import xml.etree.ElementTree as ET
 
 # GtkStatusIcon has been deprecated since GTK 3.14, but it is still the only
 # tray API that works in every context we run in: unlike libappindicator it
@@ -29,6 +30,14 @@ try:
     from gi.repository import Notify
 except (ImportError, ValueError):
     Notify = None
+
+# libflatpak, the library the flatpak command is built on, lists the flatpak
+# updates. It is only needed when flatpak is installed.
+try:
+    gi.require_version('Flatpak', '1.0')
+    from gi.repository import Flatpak
+except (ImportError, ValueError):
+    Flatpak = None
 
 # Internationalization
 import locale
@@ -49,9 +58,6 @@ DONE_ICON = "gtk-ok"
 ERROR_ICON = "dialog-error"
 
 CONFIG_FILE_GLOBAL = "/etc/salix-update-notifier.conf"
-# How long to wait for flatpak to say anything new while reading the list of
-# flatpak updates, before giving up on it.
-FLATPAK_LIST_TIMEOUT = 300
 # How long a finished run waits in the tray before closing itself, when the
 # configuration does not say otherwise.
 DEFAULT_EXIT_TIMEOUT = 120
@@ -220,129 +226,174 @@ def _get_slapt_get_upgrades():
 #
 # flatpak logic
 #
-def _get_installed_flatpaks():
-    """
-    Get a dictionary of all installed flatpaks. The key is a tuple of
-    (flatpak_id, branch).
-    """
-    command = [FLATPAK_BIN, "list", FLATPAK_INSTALLATION, "--all", "--columns=application,branch,version"]
-    new_env = dict(subprocess.os.environ)
-    new_env['LANG'] = 'C.utf8'
-    output = subprocess.check_output(command, env=new_env).decode("utf-8")
-    lines = output.splitlines()
-    installed_flatpaks = {}
-    for line in lines:
-        columns = line.split('\t')
-        flatpak_id = columns[0]
-        branch = columns[1]
-        if len(columns) == 2:
-            version = ''
-        else:
-            version = columns[2]
-        installed_flatpaks[(flatpak_id, branch)] = {'old_version': version}
-    return installed_flatpaks
+# The list of flatpak updates comes from libflatpak: a transaction is set up
+# the way "flatpak update" sets it up (app/flatpak-builtins-update.c in the
+# flatpak source), and aborted at its "ready" signal, once it knows every
+# operation it would carry out but before anything is downloaded.
+#
+XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
 
-def _get_remote_flatpaks():
+def _flatpak_installation():
+    if FLATPAK_INSTALLATION == "--system":
+        return Flatpak.Installation.new_system(None)
+    return Flatpak.Installation.new_user(None)
+
+def _flatpak_action(operation):
+    """The one-letter action "flatpak update" shows in its table."""
+    kind = operation.get_operation_type()
+    if kind == Flatpak.TransactionOperationType.UNINSTALL:
+        return 'r'
+    if kind == Flatpak.TransactionOperationType.UPDATE:
+        return 'u'
+    return 'i'
+
+def _on_flatpak_end_of_life(transaction, remote, ref, reason, rebased_to_ref,
+                            previous_ids):
     """
-    Get a dictionary of all available flatpaks at the remote. The key is a
-    tuple of (flatpak_id, branch).
+    Returns whether to skip the update of an end-of-life ref. As
+    "flatpak update -y" does: when there is a replacement, add it, together
+    with the removal of the old ref, and skip the update; otherwise keep the
+    update.
     """
-    command = [FLATPAK_BIN, "remote-ls", FLATPAK_INSTALLATION, "--all", "--columns=application,name,version,branch"]
-    new_env = dict(subprocess.os.environ)
-    new_env['LANG'] = 'C.utf8'
-    output = subprocess.check_output(command, env=new_env).decode("utf-8")
-    lines = output.splitlines()
-    available_updates = {}
-    for line in lines:
-        columns = line.split('\t')
-        available_updates[(columns[0], columns[3])] = {
-                'name': columns[1],
-                'new_version': columns[2]
-                }
-    return available_updates
+    if not (rebased_to_ref and remote):
+        return False
+    transaction.add_rebase_and_uninstall(remote, rebased_to_ref, ref, None,
+                                         previous_ids)
+    return True
+
+def _get_flatpak_operations(installation):
+    """The operations "flatpak update" would carry out, in that order."""
+    transaction = Flatpak.Transaction.new_for_installation(installation, None)
+    # Like "flatpak update" with no arguments, also remove unused end-of-life
+    # runtimes.
+    transaction.set_include_unused_uninstall_ops(True)
+    # Answer the questions the way "flatpak update -y" does, except that
+    # adding a new remote is declined: listing must not change the
+    # configuration.
+    transaction.connect("choose-remote-for-ref",
+            lambda t, for_ref, runtime_ref, remotes: 0)
+    transaction.connect("end-of-lifed-with-rebase", _on_flatpak_end_of_life)
+    transaction.connect("add-new-remote",
+            lambda t, reason, from_id, name, url: False)
+    operations = []
+    def on_ready(t):
+        operations.extend(t.get_operations())
+        return False # abort, only the list was wanted
+    transaction.connect("ready", on_ready)
+
+    for ref in installation.list_installed_refs(None):
+        try:
+            transaction.add_update(ref.format_ref(), None, None)
+        except GLib.Error as e:
+            # "flatpak update" skips refs whose remote is gone, likewise
+            if not e.matches(Flatpak.error_quark(),
+                    Flatpak.Error.REMOTE_NOT_FOUND):
+                raise
+            logger.debug("skipping %s: %s", ref.format_ref(), e.message)
+    try:
+        transaction.run(None)
+    except GLib.Error as e:
+        if not e.matches(Flatpak.error_quark(), Flatpak.Error.ABORTED):
+            raise
+    return operations
+
+def _get_flatpak_appstream(installation, remote_name, arch):
+    """
+    {ref: (name, latest version)} from a remote's appstream data, which is
+    where "flatpak remote-ls" gets its name and version columns. Names are
+    the untranslated ones, as remote-ls shows them in the C locale.
+    """
+    components = {}
+    try:
+        remote = installation.get_remote_by_name(remote_name, None)
+        directory = remote.get_appstream_dir(arch).get_path()
+    except GLib.Error as e:
+        logger.debug("no appstream data for %s: %s", remote_name, e.message)
+        return components
+    path = os.path.join(directory, "appstream.xml.gz")
+    if not os.path.exists(path):
+        logger.debug("no appstream data for %s: %s missing", remote_name, path)
+        return components
+    with gzip.open(path) as f:
+        for _event, element in ET.iterparse(f):
+            if element.tag != "component":
+                continue
+            bundle = element.find("bundle[@type='flatpak']")
+            if bundle is not None and bundle.text:
+                names = [n.text for n in element.findall("name")
+                         if not n.get(XML_LANG) and n.text]
+                releases = [(int(r.get("timestamp") or 0), r.get("version"))
+                            for r in element.iter("release")
+                            if r.get("version")]
+                components[bundle.text.strip()] = (
+                        names[0].strip() if names else "",
+                        max(releases)[1] if releases else "")
+            element.clear()
+    return components
+
+def _flatpak_readable_id(flatpak_id):
+    """
+    The name "flatpak remote-ls" shows for a ref with no appstream data, as
+    flatpak_decomposed_dup_readable_id() in the flatpak source makes it: for
+    example "kde platform translations" for org.kde.Platform.Locale.
+    """
+    suffixes = {".Debug": " debug symbols", ".Sources": " sourcecode",
+                ".Locale": " translations", ".Docs": " docs",
+                ".BaseApp": " application base", ".Platform": " platform",
+                ".Sdk": " development platform"}
+    found = set()
+    # stripped in this order...
+    for suffix in (".Debug", ".Sources", ".Locale", ".Docs", ".BaseApp",
+                   ".Platform", ".Sdk"):
+        if flatpak_id.endswith(suffix):
+            flatpak_id = flatpak_id[:-len(suffix)]
+            found.add(suffix)
+    name = flatpak_id.rsplit(".", 1)[-1]
+    # ...and put back in this one
+    for suffix in (".Sdk", ".Platform", ".BaseApp", ".Debug", ".Sources",
+                   ".Locale", ".Docs"):
+        if suffix in found:
+            name += suffixes[suffix]
+    return name
 
 def _get_flatpak_upgrades():
     """
-    Get a list of flatpak apps that will be upgraded (or installed as
-    dependencies.
+    Get a list of the flatpaks that will be updated, installed (new runtimes
+    needed as dependencies) or removed (unused end-of-life runtimes).
     """
-    new_env = dict(subprocess.os.environ)
-    new_env['LANG'] = 'C.utf8'
-    child = pexpect.spawn(f"{FLATPAK_BIN} update {FLATPAK_INSTALLATION}",
-            env=new_env, encoding="utf-8", timeout=FLATPAK_LIST_TIMEOUT)
-    output_lines = []
-    available_updates = []
-    try:
-        while True:
-            i = child.expect([
-                r"Proceed with these changes.*\[Y/n\]: ",
-                # Any other yes/no question, such as "Do you want to install
-                # it?" for a missing runtime or "Replace?" for an end-of-life
-                # app. Saying yes only adds to the list shown before
-                # "Proceed", and it is what the real run's -y does.
-                r"\[Y/n\]: ",
-                # "Which do you want to install (0 to abort)? [0-2]: " when a
-                # runtime is on more than one remote. With -y flatpak takes
-                # the first one, so do the same.
-                r"\(0 to abort\)\? \[0-\d+\]: ",
-                pexpect.EOF,
-                pexpect.TIMEOUT
-            ])
-            output_lines.extend(child.before.splitlines())
-            if i == 0:
-                # Only listing the updates here, not applying them
-                child.sendline("n")
-            elif i == 1:
-                child.sendline("y")
-            elif i == 2:
-                child.sendline("1")
-            elif i == 3:
-                break
-            else:
-                # Most likely a question this code does not know how to
-                # answer. Give up rather than wait forever.
-                last = child.before.strip().splitlines()[-1:] or [""]
-                raise RuntimeError(
-                    f"flatpak gave no new output for {FLATPAK_LIST_TIMEOUT} "
-                    f"seconds. Its last output was: {last[0]}")
-    finally:
-        child.close(force=True)
-    # Combine all collected lines
-    output = [line.strip() for line in output_lines if line.strip()]
-    # Parse numbered entries
-    for line in output:
-        parts = line.split(None)
-        # Rows of the table look like " 1.  org.example.App  stable  u ...".
-        # Insist on the dot and on enough columns: the terminal echoes the
-        # answers sent above, and a "1" on a line of its own is not a row.
-        if (len(parts) >= 4 and parts[0].endswith('.')
-                and parts[0][:-1].isdigit()):
-            last_number = int(parts[0].rstrip('.'))
-            available_updates.append({
-                'flatpak_id': parts[1],
-                'branch': parts[2],
-                'action': parts[3]
-            })
-    installed_flatpaks = _get_installed_flatpaks()
-    remote_flatpaks = _get_remote_flatpaks()
-    for flatpak in available_updates:
-        try:
-            flatpak['old_version'] = installed_flatpaks[(flatpak['flatpak_id'], flatpak['branch'])]['old_version']
-        except KeyError:
-            flatpak['old_version'] = ''
-        # The ref may be missing from the remote listing: an end-of-life
-        # ref that is being removed may already be gone, and the listing can
-        # be out of date. Fall back to the ID for the name rather than fail
-        # to list any flatpak updates at all.
-        remote = remote_flatpaks.get((flatpak['flatpak_id'], flatpak['branch']))
-        flatpak['name'] = remote['name'] if remote else flatpak['flatpak_id']
-        if flatpak['action'] == 'r':
-            flatpak['new_version'] = ''
-        elif flatpak['action'] == 'i':
-            flatpak['new_version'] = "(" + _("new") + ")"
-        else:
-            flatpak['new_version'] = remote['new_version'] if remote else ''
-    return available_updates
+    if Flatpak is None:
+        raise RuntimeError("libflatpak (the Flatpak-1.0 GObject "
+                "introspection typelib) is not available.")
+    installation = _flatpak_installation()
+    installed = {ref.format_ref(): ref
+                 for ref in installation.list_installed_refs(None)}
+    appstream = {}
+    upgrades = []
+    for operation in _get_flatpak_operations(installation):
+        ref = operation.get_ref()
+        _kind, flatpak_id, arch, branch = ref.split("/")
+        action = _flatpak_action(operation)
+        key = (operation.get_remote(), arch)
+        if key not in appstream:
+            appstream[key] = _get_flatpak_appstream(installation, *key)
+        name, new_version = appstream[key].get(ref, ("", ""))
+        installed_ref = installed.get(ref)
+        old_version = ""
+        if installed_ref is not None:
+            old_version = installed_ref.get_appdata_version() or ""
+        if action == 'i':
+            new_version = "(" + _("new") + ")"
+        elif action == 'r':
+            new_version = ''
+        upgrades.append({
+            'flatpak_id': flatpak_id,
+            'branch': branch,
+            'action': action,
+            'name': name or _flatpak_readable_id(flatpak_id),
+            'old_version': old_version,
+            'new_version': new_version,
+        })
+    return upgrades
 
 #
 # Just a helper enum
