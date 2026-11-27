@@ -122,6 +122,7 @@ class FakeTransaction:
         self.rebases = []
         self.performed = []
         self.include_unused = False
+        self.default_dependency_sources = False
         self.no_deploy = False
         self.no_pull = False
         self.ran = False
@@ -134,6 +135,9 @@ class FakeTransaction:
 
     def set_include_unused_uninstall_ops(self, value):
         self.include_unused = value
+
+    def add_default_dependency_sources(self):
+        self.default_dependency_sources = True
 
     def set_no_deploy(self, value):
         self.no_deploy = value

@@ -34,6 +34,10 @@ class TransactionTests(FlatpakTestCase):
         self.assertEqual(self.transaction.added,
                          [ref.ref for ref in self.installed])
         self.assertTrue(self.transaction.include_unused)
+        # Runtimes in the system installation count for user flatpaks too,
+        # or they would be listed as new runtimes that "flatpak update
+        # --user" never installs.
+        self.assertTrue(self.transaction.default_dependency_sources)
 
     def test_nothing_to_update(self):
         self.assertEqual(m._get_flatpak_upgrades(), [])
@@ -280,6 +284,7 @@ class RunTests(FlatpakTestCase):
         self.run_update()
         self.assertEqual(self.transaction.returned["choose-remote-for-ref"], 0)
         self.assertTrue(self.transaction.include_unused)
+        self.assertTrue(self.transaction.default_dependency_sources)
 
 
 @unittest.skipIf(m.Flatpak is None, "needs the Flatpak-1.0 typelib")

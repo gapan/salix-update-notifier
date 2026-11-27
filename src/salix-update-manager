@@ -291,6 +291,11 @@ def _new_flatpak_transaction(installation, listing):
     """
     transaction = Flatpak.Transaction.new_for_installation(installation, None)
     transaction.set_include_unused_uninstall_ops(True)
+    # As the flatpak command does, runtimes installed system-wide satisfy the
+    # dependencies of user flatpaks. Without this, a user flatpak whose
+    # runtime is in the system installation would get that runtime listed
+    # as a new install, which "flatpak update --user" never carries out.
+    transaction.add_default_dependency_sources()
     transaction.connect("choose-remote-for-ref",
             lambda t, for_ref, runtime_ref, remotes: 0)
     transaction.connect("end-of-lifed-with-rebase", _on_flatpak_end_of_life)
