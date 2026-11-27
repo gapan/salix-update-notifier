@@ -1,7 +1,7 @@
 Looking for updates…
 
-Info: org.example.Old is end-of-life, in favor of org.example.New
-Replace it with org.example.New? [Y/n]: 
+Info: app org.example.Old branch stable is end-of-life, in favor of org.example.New branch stable
+Replace? [Y/n]: 
 
 
         ID                       Branch Op Remote  Download

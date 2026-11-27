@@ -277,10 +277,14 @@ def _get_flatpak_upgrades():
             i = child.expect([
                 r"Proceed with these changes.*\[Y/n\]: ",
                 # Any other yes/no question, such as "Do you want to install
-                # it?" for a missing runtime or "Replace it with ...?" for an
-                # end-of-life app. Saying yes only adds to the list shown
-                # before "Proceed", and it is what the real run's -y does.
+                # it?" for a missing runtime or "Replace?" for an end-of-life
+                # app. Saying yes only adds to the list shown before
+                # "Proceed", and it is what the real run's -y does.
                 r"\[Y/n\]: ",
+                # "Which do you want to install (0 to abort)? [0-2]: " when a
+                # runtime is on more than one remote. With -y flatpak takes
+                # the first one, so do the same.
+                r"\(0 to abort\)\? \[0-\d+\]: ",
                 pexpect.EOF,
                 pexpect.TIMEOUT
             ])
@@ -291,6 +295,8 @@ def _get_flatpak_upgrades():
             elif i == 1:
                 child.sendline("y")
             elif i == 2:
+                child.sendline("1")
+            elif i == 3:
                 break
             else:
                 # Most likely a question this code does not know how to
@@ -306,7 +312,11 @@ def _get_flatpak_upgrades():
     # Parse numbered entries
     for line in output:
         parts = line.split(None)
-        if parts and parts[0].rstrip('.').isdigit():
+        # Rows of the table look like " 1.  org.example.App  stable  u ...".
+        # Insist on the dot and on enough columns: the terminal echoes the
+        # answers sent above, and a "1" on a line of its own is not a row.
+        if (len(parts) >= 4 and parts[0].endswith('.')
+                and parts[0][:-1].isdigit()):
             last_number = int(parts[0].rstrip('.'))
             available_updates.append({
                 'flatpak_id': parts[1],

@@ -20,6 +20,8 @@ class FlatpakTestCase(unittest.TestCase):
         for patcher in (
             mock.patch.object(m, "FLATPAK_BIN", support.FAKE_FLATPAK),
             mock.patch.object(m, "FLATPAK_INSTALLATION", "--system"),
+            # so that a wrong answer to a prompt fails quickly
+            mock.patch.object(m, "FLATPAK_LIST_TIMEOUT", 10),
             mock.patch.dict(os.environ, {
                 "FAKE_FLATPAK_FIXTURES": support.FIXTURES_DIR,
                 "FAKE_FLATPAK_LOG": self.log,
@@ -145,6 +147,16 @@ class FlatpakPromptTests(FlatpakTestCase):
         self.assertEqual([(u["name"], u["new_version"]) for u in upgrades],
                          [("org.example.New", "(new)"), ("org.example.Old", "")])
 
+    def test_runtime_on_more_than_one_remote(self):
+        self.use_update_fixture("flatpak-update-choose-remote.txt")
+        upgrades = m._get_flatpak_upgrades()
+        self.assertEqual([(u["flatpak_id"], u["action"]) for u in upgrades],
+                         [("org.example.Platform", "i"),
+                          ("org.example.App", "u")])
+        # the first remote, as flatpak update -y would pick, then no
+        self.assertEqual([l for l in self.logged() if l.startswith("answer:")],
+                         ["answer: 1", "answer: n"])
+
     def test_unknown_question_gives_up_instead_of_hanging(self):
         self.use_update_fixture("flatpak-update-unknown-prompt.txt")
         start = time.monotonic()
@@ -152,8 +164,7 @@ class FlatpakPromptTests(FlatpakTestCase):
              self.assertRaises(RuntimeError) as raised:
             m._get_flatpak_upgrades()
         self.assertLess(time.monotonic() - start, 10)
-        self.assertIn("Which do you want to use (0 to abort)? [0-2]:",
-                      str(raised.exception))
+        self.assertIn("This question is made up", str(raised.exception))
         # flatpak must not be left waiting for an answer
         left = subprocess.run(["pgrep", "-f", support.FAKE_FLATPAK + " update"],
                               capture_output=True, text=True).stdout
