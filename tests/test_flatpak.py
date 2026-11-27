@@ -3,6 +3,7 @@ Tests for listing and applying flatpak updates through libflatpak, with the
 stand-ins from flatpak_fakes.
 """
 
+import os
 import unittest
 from unittest import mock
 
@@ -224,6 +225,29 @@ class RunTests(FlatpakTestCase):
         self.assertEqual(fractions, sorted(fractions))
         self.assertEqual(fractions[-1], 1)
         self.assertIn(0.5, fractions)
+
+    def test_exports_added_to_data_dirs(self):
+        # pkexec leaves XDG_DATA_DIRS unset; the triggers libflatpak runs
+        # (update-mime-database) warn unless the exports are in it.
+        os.environ.pop("XDG_DATA_DIRS", None)
+        self.run_update()
+        self.assertEqual(os.environ["XDG_DATA_DIRS"],
+                         "/var/lib/flatpak/exports/share:"
+                         "/usr/local/share:/usr/share")
+
+    def test_exports_added_in_front_of_existing_data_dirs(self):
+        os.environ["XDG_DATA_DIRS"] = "/usr/share"
+        self.path = "/home/someone/.local/share/flatpak"
+        self.run_update()
+        self.assertEqual(os.environ["XDG_DATA_DIRS"],
+                         "/home/someone/.local/share/flatpak/exports/share:"
+                         "/usr/share")
+
+    def test_exports_already_in_data_dirs_are_not_added_again(self):
+        dirs = "/usr/share:/var/lib/flatpak/exports/share/"
+        os.environ["XDG_DATA_DIRS"] = dirs
+        self.run_update()
+        self.assertEqual(os.environ["XDG_DATA_DIRS"], dirs)
 
     def test_skipped_operation_carries_on(self):
         self.op_errors[self.gimp] = (flatpak_error(Flatpak.Error.SKIPPED), 0)

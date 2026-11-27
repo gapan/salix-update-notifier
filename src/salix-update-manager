@@ -312,6 +312,20 @@ def _new_flatpak_transaction(installation, listing):
             logger.debug("skipping %s: %s", ref.format_ref(), e.message)
     return transaction
 
+def _add_flatpak_exports_to_data_dirs(installation):
+    """
+    Put the installation's exported files in XDG_DATA_DIRS, as
+    /etc/profile.d/flatpak.sh does for a login session. pkexec clears the
+    environment, and libflatpak runs its triggers (update-mime-database and
+    others, from /usr/share/flatpak/triggers) with ours. Without this,
+    update-mime-database prints a warning that the exports directory is not
+    in the search path.
+    """
+    share = os.path.join(installation.get_path().get_path(), "exports", "share")
+    dirs = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    if share not in [d.rstrip("/") for d in dirs.split(":")]:
+        os.environ["XDG_DATA_DIRS"] = share + ":" + dirs
+
 def _run_flatpak_transaction(transaction, on_operation=None, on_progress=None):
     """
     Run a transaction the way "flatpak --noninteractive" does: skipped
@@ -360,6 +374,7 @@ def _run_flatpak_transaction(transaction, on_operation=None, on_progress=None):
     transaction.connect("operation-error", on_operation_error)
     if transaction.is_empty():
         return None
+    _add_flatpak_exports_to_data_dirs(transaction.get_installation())
     try:
         transaction.run(None)
     except GLib.Error as e:

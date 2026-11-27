@@ -114,8 +114,9 @@ class FakeTransaction:
     stops the run when it returns False.
     """
 
-    def __init__(self, test):
+    def __init__(self, test, installation=None):
         self.test = test
+        self.installation = installation
         self.handlers = {}
         self.added = []
         self.uninstalls = []
@@ -206,6 +207,10 @@ class FakeTransaction:
         return True
 
 
+    def get_installation(self):
+        return self.installation
+
+
 class FakeRemote:
     def __init__(self, directory):
         self.directory = directory
@@ -222,6 +227,9 @@ class FakeInstallation:
 
     def list_installed_refs(self, cancellable):
         return list(self.test.installed)
+
+    def get_path(self):
+        return mock.Mock(get_path=mock.Mock(return_value=self.test.path))
 
     def list_unused_refs(self, arch, cancellable):
         return list(self.test.unused)
@@ -263,9 +271,10 @@ class FakeFlatpak:
         self.choose_remote = []
         self.new_remote = []
         self.transactions = []
+        self.path = "/var/lib/flatpak"
 
         def new_transaction(installation, cancellable):
-            transaction = FakeTransaction(self)
+            transaction = FakeTransaction(self, installation)
             self.transactions.append(transaction)
             return transaction
 
@@ -274,6 +283,8 @@ class FakeFlatpak:
                               return_value=FakeInstallation(self)),
             mock.patch.object(m.Flatpak.Transaction, "new_for_installation",
                               side_effect=new_transaction),
+            # running a transaction sets XDG_DATA_DIRS
+            mock.patch.dict(os.environ),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
