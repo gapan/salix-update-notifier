@@ -268,6 +268,11 @@ def _get_flatpak_operations(installation):
     # Like "flatpak update" with no arguments, also remove unused end-of-life
     # runtimes.
     transaction.set_include_unused_uninstall_ops(True)
+    # As the flatpak command does, runtimes installed system-wide satisfy the
+    # dependencies of user flatpaks. Without this, a user flatpak whose
+    # runtime is in the system installation would get that runtime listed
+    # as a new install, which "flatpak update --user" never carries out.
+    transaction.add_default_dependency_sources()
     # Answer the questions the way "flatpak update -y" does, except that
     # adding a new remote is declined: listing must not change the
     # configuration.

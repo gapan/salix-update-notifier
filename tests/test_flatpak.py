@@ -95,6 +95,7 @@ class FakeTransaction:
         self.added = []
         self.rebases = []
         self.include_unused = False
+        self.default_dependency_sources = False
         self.plan = list(test.plan)
         self.returned = {}
 
@@ -103,6 +104,9 @@ class FakeTransaction:
 
     def set_include_unused_uninstall_ops(self, value):
         self.include_unused = value
+
+    def add_default_dependency_sources(self):
+        self.default_dependency_sources = True
 
     def add_update(self, ref, subpaths, commit):
         if ref in self.test.add_update_errors:
@@ -221,6 +225,10 @@ class TransactionTests(FlatpakTestCase):
         self.assertEqual(self.transaction.added,
                          [ref.ref for ref in self.installed])
         self.assertTrue(self.transaction.include_unused)
+        # Runtimes in the system installation count for user flatpaks too,
+        # or they would be listed as new runtimes that "flatpak update
+        # --user" never installs.
+        self.assertTrue(self.transaction.default_dependency_sources)
 
     def test_nothing_to_update(self):
         self.assertEqual(m._get_flatpak_upgrades(), [])
