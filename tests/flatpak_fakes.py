@@ -129,8 +129,13 @@ class FakeTransaction:
         self.ran = False
         self.plan = list(test.plan)
         self.returned = {}
+        # set by the code instead of connecting, as on _FlatpakTransaction
+        self.on_operation_done = None
+        self.on_operation_error = None
 
     def connect(self, signal, handler):
+        # _FlatpakTransaction explains why these two can't be connected
+        assert signal not in ("operation-done", "operation-error"), signal
         assert signal not in self.handlers, "%s connected twice" % signal
         self.handlers[signal] = handler
 
@@ -195,15 +200,14 @@ class FakeTransaction:
             progress.set(100)
             if op.ref in self.test.op_errors:
                 error, details = self.test.op_errors[op.ref]
-                if not self.handlers["operation-error"](self, op, error,
-                                                        details):
+                if not self.on_operation_error(self, op, error, details):
                     raise flatpak_error(Flatpak.Error.ABORTED,
                                         "Aborted due to failure (%s)"
                                         % error.message)
                 continue
             self.performed.append(op.ref)
-            if "operation-done" in self.handlers:
-                self.handlers["operation-done"](self, op, "0123abcd", 0)
+            if self.on_operation_done is not None:
+                self.on_operation_done(self, op, "0123abcd", 0)
         return True
 
 
@@ -281,8 +285,9 @@ class FakeFlatpak:
         for patcher in (
             mock.patch.object(m, "_flatpak_installation",
                               return_value=FakeInstallation(self)),
-            mock.patch.object(m.Flatpak.Transaction, "new_for_installation",
-                              side_effect=new_transaction),
+            mock.patch.object(m, "_flatpak_transaction_new",
+                              side_effect=lambda installation:
+                                  new_transaction(installation, None)),
             # running a transaction sets XDG_DATA_DIRS
             mock.patch.dict(os.environ),
         ):

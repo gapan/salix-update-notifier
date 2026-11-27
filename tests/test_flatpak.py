@@ -4,7 +4,9 @@ stand-ins from flatpak_fakes.
 """
 
 import os
+import tempfile
 import unittest
+import warnings
 from unittest import mock
 
 import support
@@ -13,7 +15,7 @@ from flatpak_fakes import FakeFlatpak, FakeOperation, FakeRef, flatpak_error
 m = support.load_manager()
 
 if m.Flatpak is not None:
-    from gi.repository import Flatpak, GLib
+    from gi.repository import Flatpak, Gio, GLib, GObject
     OP = Flatpak.TransactionOperationType
 
 
@@ -321,6 +323,51 @@ class NonFatalFlagTests(unittest.TestCase):
                           if n.isupper()], ["FATAL"])
         self.assertEqual(int(Flatpak.TransactionErrorDetails.FATAL),
                          m.FLATPAK_ERROR_DETAILS_NON_FATAL)
+
+
+@unittest.skipIf(m.Flatpak is None, "needs the Flatpak-1.0 typelib")
+class RealTransactionTests(unittest.TestCase):
+    """_FlatpakTransaction on the real libflatpak, in an empty installation."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        installation = Flatpak.Installation.new_for_path(
+                Gio.File.new_for_path(tmp.name), True, None)
+        self.transaction = m._flatpak_transaction_new(installation)
+        self.operation = GObject.new(Flatpak.TransactionOperation)
+        self.error = flatpak_error(Flatpak.Error.OUT_OF_SPACE)
+        self.seen = []
+
+    def emit(self, *args):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            result = self.transaction.emit(*args)
+        self.assertEqual([str(w.message) for w in caught], [])
+        return result
+
+    def test_is_a_transaction_for_the_installation(self):
+        self.assertIsInstance(self.transaction, Flatpak.Transaction)
+        self.assertTrue(self.transaction.is_empty())
+
+    def test_operation_error_gets_the_details(self):
+        # Connected from Python, details would always be 0, with a warning.
+        self.transaction.on_operation_error = \
+                lambda t, op, error, details: self.seen.append(details) or True
+        self.assertTrue(self.emit("operation-error", self.operation,
+                                  self.error,
+                                  m.FLATPAK_ERROR_DETAILS_NON_FATAL))
+        self.assertEqual(self.seen, [m.FLATPAK_ERROR_DETAILS_NON_FATAL])
+
+    def test_operation_done_gets_the_result(self):
+        self.transaction.on_operation_done = \
+                lambda t, op, commit, result: self.seen.append((commit, result))
+        self.emit("operation-done", self.operation, "0123abcd", 1)
+        self.assertEqual(self.seen, [("0123abcd", 1)])
+
+    def test_without_handlers_an_error_stops_the_run(self):
+        self.assertFalse(self.emit("operation-error", self.operation,
+                                   self.error, 0))
 
 
 if __name__ == "__main__":

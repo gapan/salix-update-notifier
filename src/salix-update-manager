@@ -3,7 +3,7 @@
 
 import gi
 gi.require_version('Gtk', '3.0')
-from gi.repository import Gtk, GLib
+from gi.repository import Gtk, GLib, GObject
 from enum import Enum
 import subprocess
 import threading
@@ -240,6 +240,40 @@ XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
 # reads as the opposite of what it means. Use the value instead.
 FLATPAK_ERROR_DETAILS_NON_FATAL = 1 << 0
 
+if Flatpak is not None:
+    class _FlatpakTransaction(Flatpak.Transaction):
+        """
+        A Flatpak.Transaction that hands "operation-done" and
+        "operation-error" to on_operation_done(transaction, operation,
+        commit, result) and on_operation_error(transaction, operation, error,
+        details), with result and details as ints.
+
+        Those two signals can't be connected to from Python: libflatpak
+        registers their last argument as G_TYPE_INT, but its introspection
+        data says flags, so PyGObject reads it with g_value_get_flags(). That
+        prints "g_value_get_flags: assertion 'G_VALUE_HOLDS_FLAGS (value)'
+        failed" and always gives 0, which would make every non-fatal error
+        look fatal. Their class handlers get the C value directly.
+        """
+        on_operation_done = None
+        on_operation_error = None
+
+        def do_operation_done(self, operation, commit, result):
+            if self.on_operation_done is not None:
+                self.on_operation_done(self, operation, commit, int(result))
+
+        def do_operation_error(self, operation, error, details):
+            if self.on_operation_error is None:
+                return False # stop, as with no handler at all
+            return self.on_operation_error(self, operation, error,
+                                           int(details))
+
+def _flatpak_transaction_new(installation):
+    """Flatpak.Transaction.new_for_installation(), as a _FlatpakTransaction."""
+    transaction = GObject.new(_FlatpakTransaction, installation=installation)
+    transaction.init(None)
+    return transaction
+
 def _flatpak_installation():
     if FLATPAK_INSTALLATION == "--system":
         return Flatpak.Installation.new_system(None)
@@ -289,7 +323,7 @@ def _new_flatpak_transaction(installation, listing):
     are added only when the transaction is really run (listing=False):
     listing must not change the configuration.
     """
-    transaction = Flatpak.Transaction.new_for_installation(installation, None)
+    transaction = _flatpak_transaction_new(installation)
     transaction.set_include_unused_uninstall_ops(True)
     # As the flatpak command does, runtimes installed system-wide satisfy the
     # dependencies of user flatpaks. Without this, a user flatpak whose
@@ -370,8 +404,8 @@ def _run_flatpak_transaction(transaction, on_operation=None, on_progress=None):
 
     transaction.connect("ready", on_ready)
     transaction.connect("new-operation", on_new_operation)
-    transaction.connect("operation-done", on_operation_done)
-    transaction.connect("operation-error", on_operation_error)
+    transaction.on_operation_done = on_operation_done
+    transaction.on_operation_error = on_operation_error
     if transaction.is_empty():
         return None
     _add_flatpak_exports_to_data_dirs(transaction.get_installation())
@@ -978,8 +1012,7 @@ class SalixUpdateManager:
             unused = installation.list_unused_refs(None, None)
             failure = None
             if unused:
-                transaction = Flatpak.Transaction.new_for_installation(
-                        installation, None)
+                transaction = _flatpak_transaction_new(installation)
                 for ref in unused:
                     transaction.add_uninstall(ref.format_ref())
                 failure = _run_flatpak_transaction(transaction)
