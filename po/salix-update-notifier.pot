@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-27 14:07+0200\n"
+"POT-Creation-Date: 2026-11-29 21:19+0200\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -42,7 +42,7 @@ msgstr ""
 
 #: salix-update-manager.desktop.in.h:1
 #: src/salix-update-manager-select-window.c:67 src/salix-update-manager.ui:9
-#: src/salix-update-manager:700
+#: src/salix-update-manager:839
 msgid "Salix Update Manager"
 msgstr ""
 
@@ -126,153 +126,150 @@ msgstr ""
 msgid "OK"
 msgstr ""
 
-#: src/salix-update-manager.ui:575 src/salix-update-manager:695
+#: src/salix-update-manager.ui:575 src/salix-update-manager:834
 msgid "All updates have completed successfully."
 msgstr ""
 
-#: src/salix-update-manager:217 src/salix-update-manager:386
+#: src/salix-update-manager:217 src/salix-update-manager:524
 msgid "new"
 msgstr ""
 
-#: src/salix-update-manager:427
+#: src/salix-update-manager:565
 msgid "(to be removed)"
 msgstr ""
 
-#: src/salix-update-manager:496
+#: src/salix-update-manager:634
 msgid "Show window"
 msgstr ""
 
-#: src/salix-update-manager:502
+#: src/salix-update-manager:640
 msgid "Quit"
 msgstr ""
 
-#: src/salix-update-manager:537
+#: src/salix-update-manager:675
 #, python-format
 msgid "%d %% complete"
 msgstr ""
 
-#: src/salix-update-manager:747
+#: src/salix-update-manager:886
 #, python-format
 msgid "Downloading %s %s"
 msgstr ""
 
-#: src/salix-update-manager:752 src/salix-update-manager:757
+#: src/salix-update-manager:891 src/salix-update-manager:896
 msgid "Package download failed."
 msgstr ""
 
-#: src/salix-update-manager:753 src/salix-update-manager:758
-#: src/salix-update-manager:802 src/salix-update-manager:807
-#: src/salix-update-manager:845 src/salix-update-manager:850
-#: src/salix-update-manager:895 src/salix-update-manager:900
-#: src/salix-update-manager:1043 src/salix-update-manager:1067
+#: src/salix-update-manager:892 src/salix-update-manager:897
+#: src/salix-update-manager:941 src/salix-update-manager:946
+#: src/salix-update-manager:994 src/salix-update-manager:1128
+#: src/salix-update-manager:1152
 msgid ""
 "Please try again or check your network connection and available disk space "
 "if the issue persists."
 msgstr ""
 
-#: src/salix-update-manager:757 src/salix-update-manager:806
-#: src/salix-update-manager:849 src/salix-update-manager:899
-#: src/salix-update-manager:931 src/salix-update-manager:959
-#: src/salix-update-manager:1042 src/salix-update-manager:1066
+#: src/salix-update-manager:896 src/salix-update-manager:945
+#: src/salix-update-manager:1127 src/salix-update-manager:1151
 msgid "Exception"
 msgstr ""
 
-#: src/salix-update-manager:792
+#: src/salix-update-manager:931
 #, python-format
 msgid "Updating %s"
 msgstr ""
 
-#: src/salix-update-manager:797 src/salix-update-manager:890
+#: src/salix-update-manager:936 src/salix-update-manager:965
 #, python-format
 msgid "Installing %s"
 msgstr ""
 
-#: src/salix-update-manager:801 src/salix-update-manager:806
+#: src/salix-update-manager:940 src/salix-update-manager:945
 msgid "Package installation failed."
 msgstr ""
 
-#: src/salix-update-manager:839
+#: src/salix-update-manager:962
 #, python-format
 msgid "Downloading %s"
 msgstr ""
 
-#: src/salix-update-manager:844 src/salix-update-manager:849
+#: src/salix-update-manager:963
 msgid "Flatpak download failed."
 msgstr ""
 
-#: src/salix-update-manager:894 src/salix-update-manager:899
+#: src/salix-update-manager:966
 msgid "Flatpak installation failed."
 msgstr ""
 
-#: src/salix-update-manager:912
+#: src/salix-update-manager:971 src/salix-update-manager:1015
 msgid "Removing unused flatpaks"
 msgstr ""
 
-#: src/salix-update-manager:928 src/salix-update-manager:931
+#: src/salix-update-manager:1028
 msgid "Unused flatpak removal failed."
 msgstr ""
 
-#: src/salix-update-manager:940
+#: src/salix-update-manager:1036
 msgid "Finalizing updates"
 msgstr ""
 
-#: src/salix-update-manager:956 src/salix-update-manager:959
+#: src/salix-update-manager:1044
 msgid "Finalizing flatpak updates failed."
 msgstr ""
 
-#: src/salix-update-manager:1005
+#: src/salix-update-manager:1090
 msgid "1 package will be updated."
 msgstr ""
 
-#: src/salix-update-manager:1007
+#: src/salix-update-manager:1092
 #, python-format
 msgid "%d packages will be updated."
 msgstr ""
 
-#: src/salix-update-manager:1010
+#: src/salix-update-manager:1095
 msgid "1 new package will be installed as a dependency."
 msgstr ""
 
-#: src/salix-update-manager:1012
+#: src/salix-update-manager:1097
 #, python-format
 msgid "%d new packages will be installed as dependencies."
 msgstr ""
 
-#: src/salix-update-manager:1015
+#: src/salix-update-manager:1100
 msgid "1 flatpak will be updated."
 msgstr ""
 
-#: src/salix-update-manager:1017
+#: src/salix-update-manager:1102
 #, python-format
 msgid "%d flatpaks will be updated."
 msgstr ""
 
-#: src/salix-update-manager:1020
+#: src/salix-update-manager:1105
 msgid "1 new flatpak runtime will be installed as a dependency."
 msgstr ""
 
-#: src/salix-update-manager:1022
+#: src/salix-update-manager:1107
 #, python-format
 msgid "%d new flatpak runtimes will be installed as dependencies."
 msgstr ""
 
-#: src/salix-update-manager:1025
+#: src/salix-update-manager:1110
 msgid "1 flatpak will be removed."
 msgstr ""
 
-#: src/salix-update-manager:1027
+#: src/salix-update-manager:1112
 #, python-format
 msgid "%d flatpaks will be removed."
 msgstr ""
 
-#: src/salix-update-manager:1030
+#: src/salix-update-manager:1115
 msgid "Do you want to proceed with these software updates?"
 msgstr ""
 
-#: src/salix-update-manager:1042
+#: src/salix-update-manager:1127
 msgid "Error getting slapt-get updates:"
 msgstr ""
 
-#: src/salix-update-manager:1066
+#: src/salix-update-manager:1151
 msgid "Error getting flatpak updates:"
 msgstr ""
