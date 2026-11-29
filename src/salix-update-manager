@@ -368,7 +368,16 @@ def _run_flatpak_transaction(transaction, on_operation=None, on_progress=None):
     starts, on_progress(fraction) as the whole transaction moves on, from 0
     to 1. Returns None on success, or text saying what failed.
     """
-    state = {"total": 1, "done": 0}
+    state = {"total": 1, "done": 0, "shown": 0}
+
+    def report(fraction):
+        # libflatpak's percentage for an operation can go down: its total is
+        # partly an estimate (common/flatpak-progress.c), and it only holds
+        # the value while the estimate stays the same. Never move back.
+        fraction = min(fraction, 1)
+        if on_progress is not None and fraction > state["shown"]:
+            state["shown"] = fraction
+            on_progress(fraction)
     failures = _flatpak_failures(transaction)
 
     def on_ready(t):
@@ -379,15 +388,12 @@ def _run_flatpak_transaction(transaction, on_operation=None, on_progress=None):
         logger.debug("flatpak: starting %s", operation.get_ref())
         if on_operation is not None:
             on_operation(operation)
-        if on_progress is not None:
-            progress.connect("changed", lambda p: on_progress(
-                    min((state["done"] + p.get_progress() / 100)
-                        / state["total"], 1)))
+        progress.connect("changed", lambda p: report(
+                (state["done"] + p.get_progress() / 100) / state["total"]))
 
     def on_operation_done(t, operation, commit, result):
         state["done"] += 1
-        if on_progress is not None:
-            on_progress(min(state["done"] / state["total"], 1))
+        report(state["done"] / state["total"])
 
     def on_operation_error(t, operation, error, details):
         name = operation.get_ref().split("/")[1]

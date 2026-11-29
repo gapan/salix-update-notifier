@@ -109,7 +109,8 @@ class FakeTransaction:
     asked for, then "ready": like the real one, it fails with ABORTED when a
     "ready" handler returns False. An end-of-life handler that returns True
     drops that ref's operation from the plan, as libflatpak skips it. Then
-    each operation runs: "new-operation", progress at 50 and 100, and either
+    each operation runs: "new-operation", progress at each of the test's
+    progress_steps (50 and 100 unless the test changes them), and either
     "operation-done" or, for refs in op_errors, "operation-error", which
     stops the run when it returns False.
     """
@@ -196,8 +197,8 @@ class FakeTransaction:
             progress = FakeProgress()
             if "new-operation" in self.handlers:
                 self.handlers["new-operation"](self, op, progress)
-            progress.set(50)
-            progress.set(100)
+            for value in self.test.progress_steps:
+                progress.set(value)
             if op.ref in self.test.op_errors:
                 error, details = self.test.op_errors[op.ref]
                 if not self.on_operation_error(self, op, error, details):
@@ -276,6 +277,8 @@ class FakeFlatpak:
         self.new_remote = []
         self.transactions = []
         self.path = "/var/lib/flatpak"
+        # what each operation's progress reports, in order
+        self.progress_steps = [50, 100]
 
         def new_transaction(installation, cancellable):
             transaction = FakeTransaction(self, installation)

@@ -251,6 +251,12 @@ class RunTests(FlatpakTestCase):
         self.run_update()
         self.assertEqual(os.environ["XDG_DATA_DIRS"], dirs)
 
+    def test_progress_never_goes_back(self):
+        # libflatpak's estimate can make an operation's percentage drop
+        self.progress_steps = [40, 39, 40, 60, 55, 100]
+        _, _, fractions = self.run_update()
+        self.assertEqual(fractions, [0.2, 0.3, 0.5, 0.7, 0.8, 1])
+
     def test_skipped_operation_carries_on(self):
         self.op_errors[self.gimp] = (flatpak_error(Flatpak.Error.SKIPPED), 0)
         result, _, fractions = self.run_update()
