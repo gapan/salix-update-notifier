@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Salix\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-08-13 17:54+0300\n"
+"POT-Creation-Date: 2026-11-29 21:19+0200\n"
 "PO-Revision-Date: 2011-04-05 16:32+0000\n"
 "Last-Translator: Arif Budiman <arifpedia@gmail.com>, 2026\n"
 "Language-Team: Indonesian (http://app.transifex.com/gapan/salix/language/id/)\n"
@@ -28,7 +28,7 @@ msgstr "Jalankan Salix Update Manager sebagai root"
 msgid "Authentication is required to run Salix Update Manager"
 msgstr "Autentikasi diperlukan untuk menjalankan Salix Update Manager"
 
-#: src/salix-update-notifier-loop:98 src/salix-update-notifier-tray-icon.c:46
+#: src/salix-update-notifier-loop:148 src/salix-update-notifier-tray-icon.c:48
 #, sh-format
 msgid "Package updates are available."
 msgstr "Pembaruan paket tersedia."
@@ -43,7 +43,7 @@ msgstr "Tampilkan notifikasi tray saat pembaruan paket tersedia"
 
 #: salix-update-manager.desktop.in.h:1
 #: src/salix-update-manager-select-window.c:67 src/salix-update-manager.ui:9
-#: src/salix-update-manager:618
+#: src/salix-update-manager:839
 msgid "Salix Update Manager"
 msgstr "Salix Update Manager"
 
@@ -127,140 +127,150 @@ msgstr "Pembaruan selesai"
 msgid "OK"
 msgstr "OK"
 
-#: src/salix-update-manager.ui:575 src/salix-update-manager:613
+#: src/salix-update-manager.ui:575 src/salix-update-manager:834
 msgid "All updates have completed successfully."
 msgstr "Semua pembaruan telah selesai dengan sukses."
 
-#: src/salix-update-manager:207 src/salix-update-manager:318
+#: src/salix-update-manager:217 src/salix-update-manager:524
 msgid "new"
 msgstr "baru"
 
-#: src/salix-update-manager:418
+#: src/salix-update-manager:565
+msgid "(to be removed)"
+msgstr ""
+
+#: src/salix-update-manager:634
 msgid "Show window"
 msgstr "Tampilkan jendela"
 
-#: src/salix-update-manager:424
+#: src/salix-update-manager:640
 msgid "Quit"
 msgstr "Keluar"
 
-#: src/salix-update-manager:459
+#: src/salix-update-manager:675
 #, python-format
 msgid "%d %% complete"
 msgstr "%d %% selesai"
 
-#: src/salix-update-manager:665
+#: src/salix-update-manager:886
 #, python-format
 msgid "Downloading %s %s"
 msgstr "Mengunduh %s %s"
 
-#: src/salix-update-manager:670 src/salix-update-manager:675
+#: src/salix-update-manager:891 src/salix-update-manager:896
 msgid "Package download failed."
 msgstr "Pengunduhan paket gagal."
 
-#: src/salix-update-manager:671 src/salix-update-manager:676
-#: src/salix-update-manager:720 src/salix-update-manager:725
-#: src/salix-update-manager:763 src/salix-update-manager:768
-#: src/salix-update-manager:813 src/salix-update-manager:818
-#: src/salix-update-manager:950 src/salix-update-manager:968
+#: src/salix-update-manager:892 src/salix-update-manager:897
+#: src/salix-update-manager:941 src/salix-update-manager:946
+#: src/salix-update-manager:994 src/salix-update-manager:1128
+#: src/salix-update-manager:1152
 msgid ""
 "Please try again or check your network connection and available disk space "
 "if the issue persists."
 msgstr "Silakan coba lagi atau periksa koneksi jaringan Anda dan ruang disk yang tersedia jika masalah tetap berlanjut."
 
-#: src/salix-update-manager:675 src/salix-update-manager:724
-#: src/salix-update-manager:767 src/salix-update-manager:817
-#: src/salix-update-manager:849 src/salix-update-manager:877
-#: src/salix-update-manager:949 src/salix-update-manager:967
+#: src/salix-update-manager:896 src/salix-update-manager:945
+#: src/salix-update-manager:1127 src/salix-update-manager:1151
 msgid "Exception"
 msgstr "Pengecualian"
 
-#: src/salix-update-manager:710
+#: src/salix-update-manager:931
 #, python-format
 msgid "Updating %s"
 msgstr "Memperbarui %s"
 
-#: src/salix-update-manager:715 src/salix-update-manager:808
+#: src/salix-update-manager:936 src/salix-update-manager:965
 #, python-format
 msgid "Installing %s"
 msgstr "Menginstal %s"
 
-#: src/salix-update-manager:719 src/salix-update-manager:724
+#: src/salix-update-manager:940 src/salix-update-manager:945
 msgid "Package installation failed."
 msgstr "Instalasi paket gagal."
 
-#: src/salix-update-manager:757
+#: src/salix-update-manager:962
 #, python-format
 msgid "Downloading %s"
 msgstr "Mengunduh %s"
 
-#: src/salix-update-manager:762 src/salix-update-manager:767
+#: src/salix-update-manager:963
 msgid "Flatpak download failed."
 msgstr "Pengunduhan Flatpak gagal."
 
-#: src/salix-update-manager:812 src/salix-update-manager:817
+#: src/salix-update-manager:966
 msgid "Flatpak installation failed."
 msgstr "Instalasi Flatpak gagal."
 
-#: src/salix-update-manager:830
+#: src/salix-update-manager:971 src/salix-update-manager:1015
 msgid "Removing unused flatpaks"
 msgstr "Menghapus flatpak yang tidak digunakan"
 
-#: src/salix-update-manager:846 src/salix-update-manager:849
+#: src/salix-update-manager:1028
 msgid "Unused flatpak removal failed."
 msgstr "Penghapusan flatpak yang tidak digunakan gagal."
 
-#: src/salix-update-manager:858
+#: src/salix-update-manager:1036
 msgid "Finalizing updates"
 msgstr "Menyelesaikan pembaruan"
 
-#: src/salix-update-manager:874 src/salix-update-manager:877
+#: src/salix-update-manager:1044
 msgid "Finalizing flatpak updates failed."
 msgstr "Penyelesaian pembaruan flatpak gagal."
 
-#: src/salix-update-manager:913
+#: src/salix-update-manager:1090
 msgid "1 package will be updated."
 msgstr "1 paket akan diperbarui."
 
-#: src/salix-update-manager:915
+#: src/salix-update-manager:1092
 #, python-format
 msgid "%d packages will be updated."
 msgstr "%d paket akan diperbarui."
 
-#: src/salix-update-manager:918
+#: src/salix-update-manager:1095
 msgid "1 new package will be installed as a dependency."
 msgstr "1 paket baru akan diinstal sebagai dependensi."
 
-#: src/salix-update-manager:920
+#: src/salix-update-manager:1097
 #, python-format
 msgid "%d new packages will be installed as dependencies."
 msgstr "%d paket baru akan diinstal sebagai dependensi."
 
-#: src/salix-update-manager:925
+#: src/salix-update-manager:1100
 msgid "1 flatpak will be updated."
 msgstr "1 flatpak akan diperbarui."
 
-#: src/salix-update-manager:927
+#: src/salix-update-manager:1102
 #, python-format
 msgid "%d flatpaks will be updated."
 msgstr "%d flatpak akan diperbarui."
 
-#: src/salix-update-manager:932
+#: src/salix-update-manager:1105
 msgid "1 new flatpak runtime will be installed as a dependency."
 msgstr "1 runtime flatpak baru akan diinstal sebagai dependensi."
 
-#: src/salix-update-manager:934
+#: src/salix-update-manager:1107
 #, python-format
 msgid "%d new flatpak runtimes will be installed as dependencies."
 msgstr "%d runtime flatpak baru akan diinstal sebagai dependensi."
 
-#: src/salix-update-manager:937
+#: src/salix-update-manager:1110
+msgid "1 flatpak will be removed."
+msgstr ""
+
+#: src/salix-update-manager:1112
+#, python-format
+msgid "%d flatpaks will be removed."
+msgstr ""
+
+#: src/salix-update-manager:1115
 msgid "Do you want to proceed with these software updates?"
 msgstr "Apakah Anda ingin melanjutkan pembaruan perangkat lunak ini?"
 
-#: src/salix-update-manager:949
+#: src/salix-update-manager:1127
 msgid "Error getting slapt-get updates:"
 msgstr "Kesalahan saat mengambil pembaruan slapt-get:"
 
-#: src/salix-update-manager:967
+#: src/salix-update-manager:1151
 msgid "Error getting flatpak updates:"
 msgstr "Kesalahan saat mengambil pembaruan flatpak:"
