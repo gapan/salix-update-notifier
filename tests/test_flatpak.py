@@ -3,6 +3,7 @@ Tests for listing and applying flatpak updates through libflatpak, with the
 stand-ins from flatpak_fakes.
 """
 
+import gzip
 import os
 import tempfile
 import unittest
@@ -158,6 +159,102 @@ class QuestionTests(FlatpakTestCase):
                             "https://example.org/repo")]
         m._get_flatpak_upgrades()
         self.assertFalse(self.transaction.returned["add-new-remote"])
+
+
+class AppstreamTests(FlatpakTestCase):
+    """Reading only the wanted components of the appstream data."""
+
+    GIMP = "app/org.gimp.GIMP/x86_64/stable"
+    KDE = "runtime/org.kde.Platform/x86_64/6.10"
+
+    def appstream(self, refs):
+        return m._get_flatpak_appstream(m._flatpak_installation(), "flathub",
+                                        "x86_64", set(refs))
+
+    def write_appstream(self, components):
+        path = os.path.join(self.remotes["flathub"], "appstream.xml.gz")
+        with gzip.open(path, "wt", encoding="utf-8") as f:
+            f.write('<?xml version="1.0" encoding="UTF-8"?>\n'
+                    '<components version="0.8" origin="flathub">'
+                    + components + '</components>\n')
+
+    def test_only_the_wanted_refs(self):
+        self.assertEqual(self.appstream([self.KDE]), {
+            self.KDE: ("KDE Application Platform", "")})
+
+    def test_first_component(self):
+        # its start tag comes right after the one of <components>
+        self.assertEqual(self.appstream([self.GIMP]), {
+            self.GIMP: ("GNU Image Manipulation Program", "3.0.8")})
+
+    def test_ref_not_in_the_data(self):
+        self.assertEqual(self.appstream(["app/org.example.None/x86_64/stable"]),
+                         {})
+
+    def test_bundle_attributes_and_whitespace(self):
+        self.write_appstream(
+            '<component type="desktop-application"><name>GIMP</name>'
+            "<bundle runtime='org.gnome.Platform/x86_64/49' type='flatpak'>\n"
+            '  ' + self.GIMP + '\n</bundle>'
+            '<releases><release version="3.2"/></releases></component>')
+        self.assertEqual(self.appstream([self.GIMP]),
+                         {self.GIMP: ("GIMP", "3.2")})
+
+    def test_bundles_that_are_not_flatpaks(self):
+        self.write_appstream(
+            '<component><name>GIMP</name>'
+            '<bundle type="snap">' + self.GIMP + '</bundle></component>')
+        self.assertEqual(self.appstream([self.GIMP]), {})
+
+    def test_bundle_in_a_comment(self):
+        self.write_appstream(
+            '<component><name>Other</name>'
+            '<!-- <bundle type="flatpak">' + self.GIMP + '</bundle> -->'
+            '<bundle type="flatpak">app/org.example.Other/x86_64/stable'
+            '</bundle></component>'
+            '<component><name>GIMP</name>'
+            '<bundle type="flatpak">' + self.GIMP + '</bundle></component>')
+        self.assertEqual(self.appstream([self.GIMP]),
+                         {self.GIMP: ("GIMP", "")})
+
+    def test_the_last_component_of_a_ref_counts(self):
+        # as when the whole file is parsed
+        self.write_appstream(''.join(
+            '<component><name>%s</name><bundle type="flatpak">%s</bundle>'
+            '</component>' % (name, self.GIMP) for name in ("Old", "New")))
+        self.assertEqual(self.appstream([self.GIMP]),
+                         {self.GIMP: ("New", "")})
+
+    def test_parse_errors_fall_back_to_the_whole_file(self):
+        # the component's own end tag is in a CDATA section, so the piece cut
+        # out ends there and is not well-formed
+        self.write_appstream(
+            '<component><name>GIMP</name>'
+            '<bundle type="flatpak">' + self.GIMP + '</bundle>'
+            '<description><![CDATA[</component>]]></description>'
+            '<releases><release version="3.2"/></releases></component>')
+        with mock.patch.object(m.ET, "iterparse",
+                               wraps=m.ET.iterparse) as iterparse:
+            self.assertEqual(self.appstream([self.GIMP]),
+                             {self.GIMP: ("GIMP", "3.2")})
+        iterparse.assert_called_once()
+
+    def test_the_whole_file_is_not_parsed_normally(self):
+        with mock.patch.object(m.ET, "iterparse") as iterparse:
+            self.appstream([self.GIMP, self.KDE])
+        iterparse.assert_not_called()
+
+    def test_one_lookup_per_remote_and_arch(self):
+        self.plan = [FakeOperation(self.GIMP, OP.UPDATE),
+                     FakeOperation(self.KDE, OP.UPDATE),
+                     FakeOperation("runtime/org.kde.Platform/x86_64/6.8",
+                                   OP.UNINSTALL, remote="empty")]
+        with mock.patch.object(m, "_get_flatpak_appstream",
+                               wraps=m._get_flatpak_appstream) as appstream:
+            m._get_flatpak_upgrades()
+        self.assertEqual(sorted(c.args[1:] for c in appstream.call_args_list), [
+            ("empty", "x86_64", {"runtime/org.kde.Platform/x86_64/6.8"}),
+            ("flathub", "x86_64", {self.GIMP, self.KDE})])
 
 
 @unittest.skipIf(m.Flatpak is None, "needs the Flatpak-1.0 typelib")

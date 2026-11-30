@@ -14,6 +14,8 @@ import pwd
 import os
 import sys
 import gzip
+import io
+import re
 import xml.etree.ElementTree as ET
 
 # GtkStatusIcon has been deprecated since GTK 3.14, but it is still the only
@@ -436,11 +438,59 @@ def _get_flatpak_operations(installation):
             raise
     return operations
 
-def _get_flatpak_appstream(installation, remote_name, arch):
+def _appstream_component_entry(element):
     """
-    {ref: (name, latest version)} from a remote's appstream data, which is
-    where "flatpak remote-ls" gets its name and version columns. Names are
-    the untranslated ones, as remote-ls shows them in the C locale.
+    (ref, (name, latest version)) for an appstream <component>, or None if
+    it is not a flatpak.
+    """
+    bundle = element.find("bundle[@type='flatpak']")
+    if bundle is None or not bundle.text:
+        return None
+    names = [n.text for n in element.findall("name")
+             if not n.get(XML_LANG) and n.text]
+    releases = [(int(r.get("timestamp") or 0), r.get("version"))
+                for r in element.iter("release")
+                if r.get("version")]
+    return bundle.text.strip(), (names[0].strip() if names else "",
+                                 max(releases)[1] if releases else "")
+
+def _find_appstream_components(data, refs):
+    """
+    The components of the given refs in appstream data (bytes), without
+    parsing the whole file: a remote's appstream has thousands of components
+    and parsing all of them takes about a second, while only the few refs
+    with pending operations are needed. Finds each ref's <bundle> by text
+    and parses only the <component> around it. Raises ET.ParseError if a
+    piece is not well-formed.
+    """
+    components = {}
+    bundle = re.compile(rb"<bundle\b[^>]*\btype=([\"'])flatpak\1[^>]*>\s*(?:"
+                        + b"|".join(re.escape(r.encode()) for r in refs)
+                        + rb")\s*</bundle>")
+    end_tag = b"</component>"
+    for match in bundle.finditer(data):
+        start = match.start()
+        # the start tag of the enclosing <component>, not <components>
+        while True:
+            start = data.rfind(b"<component", 0, start)
+            if start < 0 or data[start + 10:start + 11] in b" \t\r\n>":
+                break
+        end = data.find(end_tag, match.end())
+        if start < 0 or end < 0:
+            continue
+        entry = _appstream_component_entry(
+                ET.fromstring(data[start:end + len(end_tag)]))
+        # the bundle could have been in a comment, say
+        if entry is not None and entry[0] in refs:
+            components[entry[0]] = entry[1]
+    return components
+
+def _get_flatpak_appstream(installation, remote_name, arch, refs):
+    """
+    {ref: (name, latest version)} for the given refs, from a remote's
+    appstream data, which is where "flatpak remote-ls" gets its name and
+    version columns. Names are the untranslated ones, as remote-ls shows
+    them in the C locale.
     """
     components = {}
     try:
@@ -454,20 +504,19 @@ def _get_flatpak_appstream(installation, remote_name, arch):
         logger.debug("no appstream data for %s: %s missing", remote_name, path)
         return components
     with gzip.open(path) as f:
-        for _event, element in ET.iterparse(f):
-            if element.tag != "component":
-                continue
-            bundle = element.find("bundle[@type='flatpak']")
-            if bundle is not None and bundle.text:
-                names = [n.text for n in element.findall("name")
-                         if not n.get(XML_LANG) and n.text]
-                releases = [(int(r.get("timestamp") or 0), r.get("version"))
-                            for r in element.iter("release")
-                            if r.get("version")]
-                components[bundle.text.strip()] = (
-                        names[0].strip() if names else "",
-                        max(releases)[1] if releases else "")
-            element.clear()
+        data = f.read()
+    try:
+        return _find_appstream_components(data, refs)
+    except ET.ParseError as e:
+        logger.debug("parsing all of %s: %s", path, e)
+    # the slow way, the whole file
+    for _event, element in ET.iterparse(io.BytesIO(data)):
+        if element.tag != "component":
+            continue
+        entry = _appstream_component_entry(element)
+        if entry is not None and entry[0] in refs:
+            components[entry[0]] = entry[1]
+        element.clear()
     return components
 
 def _flatpak_readable_id(flatpak_id):
@@ -506,15 +555,21 @@ def _get_flatpak_upgrades():
     installation = _flatpak_installation()
     installed = {ref.format_ref(): ref
                  for ref in installation.list_installed_refs(None)}
-    appstream = {}
+    operations = _get_flatpak_operations(installation)
+    # the refs to look up in each remote's appstream data, per arch
+    wanted = {}
+    for operation in operations:
+        ref = operation.get_ref()
+        wanted.setdefault((operation.get_remote(), ref.split("/")[2]),
+                          set()).add(ref)
+    appstream = {key: _get_flatpak_appstream(installation, *key, refs)
+                 for key, refs in wanted.items()}
     upgrades = []
-    for operation in _get_flatpak_operations(installation):
+    for operation in operations:
         ref = operation.get_ref()
         _kind, flatpak_id, arch, branch = ref.split("/")
         action = _flatpak_action(operation)
         key = (operation.get_remote(), arch)
-        if key not in appstream:
-            appstream[key] = _get_flatpak_appstream(installation, *key)
         name, new_version = appstream[key].get(ref, ("", ""))
         installed_ref = installed.get(ref)
         old_version = ""
