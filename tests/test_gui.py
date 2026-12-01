@@ -340,3 +340,79 @@ class FlatpakStepTests(FakeFlatpak, GuiTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(m.cairo is None, "needs pycairo")
+class TraySpinTests(GuiTestCase):
+    """The tray icon turns round while a run is going."""
+
+    # A themed icon GTK always has, since the real one is only there once
+    # installed.
+    ICON = "image-missing"
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(m, "TRAY_ICON", self.ICON)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.app._tray_show()
+        self.addCleanup(self.quit)
+        # There is no tray under xvfb, so the icon never gets a size of its
+        # own.
+        self.app.tray_icon.get_size = lambda: 22
+        self.app.tray_icon.set_from_pixbuf = mock.Mock()
+
+    def quit(self):
+        # _quit ends in gtk_main_quit, and no main loop runs in the tests.
+        with mock.patch.object(m.Gtk, "main_quit"):
+            self.app._quit()
+
+    def test_frames_are_turned_copies_at_the_tray_size(self):
+        frames = m._rotated_frames(self.ICON, 22, 4)
+        self.assertEqual(len(frames), 4)
+        for frame in frames:
+            self.assertEqual((frame.get_width(), frame.get_height()),
+                             (22, 22))
+        self.assertNotEqual(frames[0].get_pixels(), frames[1].get_pixels())
+
+    def test_spins_from_the_start_of_the_run(self):
+        self.assertIsNotNone(self.app.tray_spin_id)
+        self.assertTrue(self.app._tray_spin_step())
+        self.assertTrue(self.app._tray_spin_step())
+        self.assertEqual(self.app.tray_icon.set_from_pixbuf.call_count, 2)
+        self.assertEqual(self.app.tray_spin_index, 2)
+
+    def test_waits_for_the_tray_to_size_the_icon(self):
+        self.app.tray_icon.get_size = lambda: 0
+        self.assertTrue(self.app._tray_spin_step())
+        self.app.tray_icon.set_from_pixbuf.assert_not_called()
+
+    def test_frames_follow_a_new_tray_size(self):
+        self.app._tray_spin_step()
+        self.app.tray_icon.get_size = lambda: 32
+        self.app._tray_spin_step()
+        self.assertEqual(self.app.tray_spin_frames[0].get_width(), 32)
+
+    def test_missing_icon_stands_still(self):
+        with mock.patch.object(m, "TRAY_ICON", "no-such-icon-anywhere"), \
+             mock.patch.object(m.Gtk.IconTheme, "get_default") as theme:
+            theme.return_value.load_icon.side_effect = GLib.Error("missing")
+            self.assertFalse(self.app._tray_spin_step())
+        self.assertIsNone(self.app.tray_spin_id)
+        self.app.tray_icon.set_from_pixbuf.assert_not_called()
+
+    def test_stops_when_the_run_finishes(self):
+        self.app._on_updates_finished()
+        self.assertIsNone(self.app.tray_spin_id)
+
+    def test_stops_on_a_fatal_error(self):
+        self.app._show_error("boom")
+        self.assertIsNone(self.app.tray_spin_id)
+
+    def test_keeps_spinning_through_a_non_fatal_error(self):
+        self.app._show_error("tidying up failed", fatal=False)
+        self.assertIsNotNone(self.app.tray_spin_id)
+
+    def test_keeps_spinning_when_the_window_comes_back(self):
+        self.app._show_window()
+        self.assertIsNotNone(self.app.tray_spin_id)

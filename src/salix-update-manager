@@ -3,13 +3,14 @@
 
 import gi
 gi.require_version('Gtk', '3.0')
-from gi.repository import Gtk, GLib, GObject
+from gi.repository import Gtk, Gdk, GLib, GObject
 from enum import Enum
 import subprocess
 import threading
 import warnings
 import argparse
 import logging
+import math
 import pwd
 import os
 import sys
@@ -25,6 +26,14 @@ import xml.etree.ElementTree as ET
 # same deprecated API, it just does not warn about it.
 warnings.filterwarnings("ignore", category=DeprecationWarning,
                         message=r".*Gtk\.StatusIcon.*")
+
+# pycairo draws the rotated frames of the spinning tray icon. It is optional:
+# without it the tray icon simply stands still.
+try:
+    import cairo
+    gi.require_foreign("cairo")
+except ImportError:
+    cairo = None
 
 # libnotify is optional: a notification is a nicety, a missing typelib must
 # never stop updates from running.
@@ -59,6 +68,10 @@ FLATPAK_ICON = "flatpak"
 TRAY_ICON = "salix-update-manager"
 DONE_ICON = "gtk-ok"
 ERROR_ICON = "dialog-error"
+# While a run is going the tray icon turns round, one frame every
+# TRAY_SPIN_INTERVAL milliseconds, TRAY_SPIN_FRAMES frames per full turn.
+TRAY_SPIN_FRAMES = 12
+TRAY_SPIN_INTERVAL = 100
 
 CONFIG_FILE_GLOBAL = "/etc/salix-update-notifier.conf"
 # How long a finished run waits in the tray before closing itself, when the
@@ -592,6 +605,28 @@ def _get_flatpak_upgrades():
 #
 # Just a helper enum
 #
+def _rotated_frames(icon_name, size, count):
+    """
+    Return count pixbufs of the themed icon icon_name at size x size pixels,
+    each turned a further 1/count of a full turn clockwise. Raises GLib.Error
+    if the icon cannot be loaded.
+    """
+    base = Gtk.IconTheme.get_default().load_icon(
+            icon_name, size, Gtk.IconLookupFlags.FORCE_SIZE)
+    width = base.get_width()
+    height = base.get_height()
+    frames = []
+    for i in range(count):
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+        cr = cairo.Context(surface)
+        cr.translate(size / 2, size / 2)
+        cr.rotate(2 * math.pi * i / count)
+        Gdk.cairo_set_source_pixbuf(cr, base, -width / 2, -height / 2)
+        cr.paint()
+        frames.append(Gdk.pixbuf_get_from_surface(surface, 0, 0, size, size))
+    return frames
+
+
 class PkgType(Enum):
     SLACK = 1
     FLATPAK = 2
@@ -647,6 +682,50 @@ class SalixUpdateManager:
         self.tray_icon.connect("activate", self.on_tray_activate)
         self.tray_icon.connect("popup-menu", self.on_tray_popup_menu)
         self._tray_refresh()
+        self._tray_spin_start()
+
+    # GtkStatusIcon cannot animate by itself, so the spin is a timer that
+    # swaps in pre-rendered rotated copies of the icon. The icon is round, so
+    # turning the whole image only shows the arrows going round.
+    def _tray_spin_start(self):
+        if cairo is None or self.tray_spin_id is not None:
+            return
+        self.tray_spin_index = 0
+        self.tray_spin_id = GLib.timeout_add(TRAY_SPIN_INTERVAL,
+                                             self._tray_spin_step)
+
+    def _tray_spin_stop(self):
+        if self.tray_spin_id is not None:
+            GLib.source_remove(self.tray_spin_id)
+            self.tray_spin_id = None
+        self.tray_spin_frames = []
+
+    def _tray_spin_step(self):
+        if self.tray_icon is None:
+            self.tray_spin_id = None
+            return False
+        # The size is 0 until the tray has embedded the icon, and the tray
+        # can resize it later, so the frames are made for whatever size the
+        # icon has right now.
+        size = self.tray_icon.get_size()
+        if size <= 0:
+            return True
+        if (not self.tray_spin_frames or
+                self.tray_spin_frames[0].get_width() != size):
+            try:
+                self.tray_spin_frames = _rotated_frames(TRAY_ICON, size,
+                                                        TRAY_SPIN_FRAMES)
+            except GLib.Error as e:
+                # No icon to turn: leave the still one in place.
+                logger.debug("not spinning the tray icon: %s", e.message)
+                self.tray_spin_id = None
+                self.tray_spin_frames = []
+                return False
+        self.tray_spin_index = ((self.tray_spin_index + 1) %
+                                len(self.tray_spin_frames))
+        self.tray_icon.set_from_pixbuf(
+                self.tray_spin_frames[self.tray_spin_index])
+        return True
 
     def _tray_refresh(self):
         if self.tray_icon is None:
@@ -679,6 +758,7 @@ class SalixUpdateManager:
 
     def _quit(self):
         self._cancel_exit_timeout()
+        self._tray_spin_stop()
         if self.tray_icon is not None:
             self.tray_icon.set_visible(False)
             self.tray_icon = None
@@ -746,6 +826,8 @@ class SalixUpdateManager:
             # it rather than leaving the window looking busy.
             self.updates_task_running = False
         self.label_error.set_text(text)
+        if fatal:
+            self._tray_spin_stop()
         if self.tray_icon is not None and fatal:
             self.tray_icon.set_from_icon_name(ERROR_ICON)
         if not self.window.get_visible():
@@ -888,6 +970,7 @@ class SalixUpdateManager:
         # This runs on the main (GTK) thread, no need for GLib.idle_add()
         text = _("All updates have completed successfully.")
         self._set_status(text)
+        self._tray_spin_stop()
         if self.tray_icon is not None:
             self.tray_icon.set_from_icon_name(DONE_ICON)
             self._tray_refresh()
@@ -1252,6 +1335,9 @@ class SalixUpdateManager:
         # Tray state. The icon only appears once the user has agreed to the
         # updates, so until then this behaves exactly as it always did.
         self.tray_icon = None
+        self.tray_spin_id = None
+        self.tray_spin_frames = []
+        self.tray_spin_index = 0
         self.status_text = ""
         self.pct_text = ""
         self.updates_task_running = False

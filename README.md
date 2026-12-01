@@ -26,9 +26,10 @@ installed in `/usr/share/polkit-1/actions`, and it can be adjusted there
 if a different authorization policy is preferred.
 
 Once you press OK the window gets out of the way and the update carries
-on in the system tray. Hovering over the tray icon shows what is being
-updated and how far along it is, and clicking it brings the window back.
-The icon changes when everything has finished, and clicking it then
+on in the system tray. The tray icon turns round while the update runs.
+Hovering over it shows what is being updated and how far along it is,
+and clicking it brings the window back. The icon stops turning and
+changes when everything has finished, and clicking it then
 closes the update manager and clears the icon away without bringing up
 any further windows. If `notification=true` is set in the configuration
 file, a notification is also shown when the update finishes.
