@@ -86,6 +86,16 @@ class NotificationTests(unittest.TestCase):
         self.assertFalse(m._notifications_enabled({}))
 
 
+class TraySpinConfigTests(unittest.TestCase):
+
+    def test_only_false_stops_the_spin(self):
+        self.assertFalse(m._tray_spin_enabled({"tray-spin": "false"}))
+        for value in ("true", "no", "False", ""):
+            with self.subTest(value=value):
+                self.assertTrue(m._tray_spin_enabled({"tray-spin": value}))
+        self.assertTrue(m._tray_spin_enabled({}))
+
+
 class ExitTimeoutTests(unittest.TestCase):
 
     def check(self, value, expected):

@@ -26,7 +26,8 @@ installed in `/usr/share/polkit-1/actions`, and it can be adjusted there
 if a different authorization policy is preferred.
 
 Once you press OK the window gets out of the way and the update carries
-on in the system tray. The tray icon turns round while the update runs.
+on in the system tray. The tray icon turns round while the update runs
+(set `tray-spin=false` in the configuration file to keep it still).
 Hovering over it shows what is being updated and how far along it is,
 and clicking it brings the window back. The icon stops turning and
 changes when everything has finished, and clicking it then

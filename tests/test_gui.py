@@ -413,6 +413,12 @@ class TraySpinTests(GuiTestCase):
         self.app._show_error("tidying up failed", fatal=False)
         self.assertIsNotNone(self.app.tray_spin_id)
 
+    def test_tray_spin_false_keeps_the_icon_still(self):
+        self.app._tray_spin_stop()
+        self.app.tray_spin_enabled = False
+        self.app._tray_spin_start()
+        self.assertIsNone(self.app.tray_spin_id)
+
     def test_keeps_spinning_when_the_window_comes_back(self):
         self.app._show_window()
         self.assertIsNotNone(self.app.tray_spin_id)

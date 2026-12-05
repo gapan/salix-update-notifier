@@ -142,6 +142,13 @@ def _notifications_enabled(config):
     """
     return config.get("notification") == "true"
 
+def _tray_spin_enabled(config):
+    """
+    True unless the configuration turns the spinning tray icon off with
+    "tray-spin=false".
+    """
+    return config.get("tray-spin") != "false"
+
 def _exit_timeout(config):
     """
     How many seconds the update manager waits after a successful run before
@@ -688,7 +695,8 @@ class SalixUpdateManager:
     # swaps in pre-rendered rotated copies of the icon. The icon is round, so
     # turning the whole image only shows the arrows going round.
     def _tray_spin_start(self):
-        if cairo is None or self.tray_spin_id is not None:
+        if (cairo is None or not self.tray_spin_enabled or
+                self.tray_spin_id is not None):
             return
         self.tray_spin_index = 0
         self.tray_spin_id = GLib.timeout_add(TRAY_SPIN_INTERVAL,
@@ -1349,6 +1357,7 @@ class SalixUpdateManager:
         config = _read_config()
         self.notifications_enabled = _notifications_enabled(config)
         self.exit_timeout = _exit_timeout(config)
+        self.tray_spin_enabled = _tray_spin_enabled(config)
 
         # Connected here rather than in the .ui: the window's destroy handler
         # is gtk_main_quit, so a stray close while hidden in the tray would
